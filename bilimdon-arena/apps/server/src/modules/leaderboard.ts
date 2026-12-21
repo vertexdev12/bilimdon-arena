@@ -1,0 +1,66 @@
+import { and, desc, eq, sql, inArray } from 'drizzle-orm';
+import { db, schema } from '../db/client';
+
+/** ISO hafta kaliti: 2026-W51 (Toshkent vaqti bilan) */
+export function weekKey(d = new Date()): string {
+  const t = new Date(d.getTime() + 5 * 3600_000);
+  const date = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()));
+  const day = date.getUTCDay() || 7;
+  date.setUTCDate(date.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((date.getTime() - yearStart.getTime()) / 86400_000 + 1) / 7);
+  return `${date.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
+
+type Scope = 'global' | 'weekly' | 'game' | 'group' | 'group_league';
+
+async function bump(scope: Scope, period: string, subjectId: number, score: number, gameSlug = '', groupId = 0) {
+  await db.insert(schema.leaderboards).values({ scope, period, gameSlug, groupId, subjectId, score })
+    .onConflictDoUpdate({
+      target: [schema.leaderboards.scope, schema.leaderboards.period, schema.leaderboards.gameSlug, schema.leaderboards.groupId, schema.leaderboards.subjectId],
+      set: { score: sql`${schema.leaderboards.score} + ${score}`, updatedAt: new Date() },
+    });
+}
+
+/**
+ * O'yin ballarini barcha reytinglarga yozadi:
+ *  global (all), haftalik, o'yin bo'yicha, guruh ichidagi haftalik MVP va Guruhlar ligasi.
+ */
+export async function addPoints(p: { userId: number; points: number; gameSlug: string; groupId?: number | null }) {
+  if (p.points <= 0) return;
+  const wk = weekKey();
+  await bump('global', 'all', p.userId, p.points);
+  await bump('weekly', wk, p.userId, p.points);
+  await bump('game', 'all', p.userId, p.points, p.gameSlug);
+  if (p.groupId) {
+    await bump('group', wk, p.userId, p.points, '', p.groupId);
+    await bump('group_league', wk, p.groupId, p.points);
+    await db.insert(schema.groupMembers).values({ groupId: p.groupId, userId: p.userId, pointsTotal: p.points, gamesPlayed: 1, lastPlayedAt: new Date() })
+      .onConflictDoUpdate({
+        target: [schema.groupMembers.groupId, schema.groupMembers.userId],
+        set: { pointsTotal: sql`${schema.groupMembers.pointsTotal} + ${p.points}`, gamesPlayed: sql`${schema.groupMembers.gamesPlayed} + 1`, lastPlayedAt: new Date() },
+      });
+  }
+}
+
+export async function top(opts: { scope: Scope; period?: string; gameSlug?: string; groupId?: number; limit?: number }) {
+  const period = opts.period ?? (opts.scope === 'global' || opts.scope === 'game' ? 'all' : weekKey());
+  const rows = await db.select().from(schema.leaderboards).where(and(
+    eq(schema.leaderboards.scope, opts.scope),
+    eq(schema.leaderboards.period, period),
+    eq(schema.leaderboards.gameSlug, opts.gameSlug ?? ''),
+    eq(schema.leaderboards.groupId, opts.groupId ?? 0),
+  )).orderBy(desc(schema.leaderboards.score)).limit(Math.min(opts.limit ?? 50, 100));
+
+  const ids = rows.map((r) => r.subjectId);
+  if (!ids.length) return [];
+  if (opts.scope === 'group_league') {
+    const gs = await db.select({ id: schema.groups.id, title: schema.groups.title }).from(schema.groups).where(inArray(schema.groups.id, ids));
+    const m = new Map(gs.map((g) => [g.id, g.title]));
+    return rows.map((r, i) => ({ rank: i + 1, id: r.subjectId, name: m.get(r.subjectId) ?? 'Guruh', score: r.score }));
+  }
+  const us = await db.select({ id: schema.users.id, firstName: schema.users.firstName, username: schema.users.username, frame: schema.users.equippedFrame })
+    .from(schema.users).where(inArray(schema.users.id, ids));
+  const m = new Map(us.map((u) => [u.id, u]));
+  return rows.map((r, i) => ({ rank: i + 1, id: r.subjectId, name: m.get(r.subjectId)?.firstName ?? 'O\'yinchi', frame: m.get(r.subjectId)?.frame ?? null, score: r.score }));
+}

@@ -1,0 +1,55 @@
+import { randomBytes } from 'node:crypto';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { getGame } from '@bilimdon/shared';
+import { db, schema } from '../db/client';
+import { REALTIME_GAMES } from '../realtime/games';
+
+/** start_param uchun qisqa, taxmin qilib bo'lmaydigan id (10 belgi, base64url). */
+export const newSessionId = () => randomBytes(8).toString('base64url').slice(0, 10);
+
+export async function createSession(opts: { gameSlug: string; creatorId: number; chatId?: number | null; tournamentId?: number }) {
+  const def = getGame(opts.gameSlug);
+  const rt = REALTIME_GAMES[opts.gameSlug];
+  if (!def || !rt) throw new Error('Bu o\'yin hozircha Mini App sessiyasini qo\'llamaydi');
+  const id = newSessionId();
+  const state = rt.init(Date.now());
+  await db.insert(schema.gameSessions).values({
+    id, gameSlug: opts.gameSlug, chatId: opts.chatId ?? null, createdBy: opts.creatorId,
+    tournamentId: opts.tournamentId, status: 'waiting', state,
+  });
+  if (opts.gameSlug === 'shaxmat') {
+    const s = state as { fen: string; clocksMs: [number, number] };
+    await db.insert(schema.chessGames).values({ sessionId: id, fen: s.fen, whiteMs: s.clocksMs[0], blackMs: s.clocksMs[1] });
+  }
+  return id;
+}
+
+export const setSessionMessage = (id: string, messageId: number) =>
+  db.update(schema.gameSessions).set({ chatMessageId: messageId }).where(eq(schema.gameSessions.id, id));
+
+export const getSession = (id: string) => db.query.gameSessions.findFirst({ where: eq(schema.gameSessions.id, id) });
+
+export const getSessionPlayers = (id: string) =>
+  db.select({ userId: schema.sessionPlayers.userId, seat: schema.sessionPlayers.seat, name: schema.users.firstName })
+    .from(schema.sessionPlayers).innerJoin(schema.users, eq(schema.users.id, schema.sessionPlayers.userId))
+    .where(eq(schema.sessionPlayers.sessionId, id));
+
+/** Jonli o'yinlar (spectator) ro'yxati */
+export async function liveSessions(limit = 20) {
+  const rows = await db.select().from(schema.gameSessions)
+    .where(inArray(schema.gameSessions.status, ['waiting', 'active']))
+    .orderBy(desc(schema.gameSessions.createdAt)).limit(limit);
+  return rows.map((r) => ({ id: r.id, gameSlug: r.gameSlug, status: r.status, chatId: r.chatId, createdAt: r.createdAt }));
+}
+
+export async function activeSessionsForChat(chatId: number) {
+  return db.select({ id: schema.gameSessions.id, gameSlug: schema.gameSessions.gameSlug, status: schema.gameSessions.status })
+    .from(schema.gameSessions)
+    .where(and(eq(schema.gameSessions.chatId, chatId), inArray(schema.gameSessions.status, ['waiting', 'active'])));
+}
+
+/** Eski "waiting" sessiyalarni bekor qilish (cron/ticker) */
+export async function cancelStaleSessions(olderThanMin = 30) {
+  await db.update(schema.gameSessions).set({ status: 'cancelled' })
+    .where(and(eq(schema.gameSessions.status, 'waiting'), sql`${schema.gameSessions.createdAt} < now() - (${olderThanMin} || ' minutes')::interval`));
+}

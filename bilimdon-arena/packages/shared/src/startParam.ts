@@ -1,0 +1,48 @@
+/**
+ * Mini App start_param formati (Telegram: faqat [A-Za-z0-9_-], <= 512 belgi).
+ *   s_<sessionId>   — guruh sessiyasiga ulanish
+ *   r_<telegramId>  — referal havola
+ *   q_<quizCode>    — UGC (shaxsiy) test
+ *   d               — kunlik so'z
+ */
+export type StartParam =
+  | { kind: 'session'; sessionId: string }
+  | { kind: 'referral'; referrerId: number }
+  | { kind: 'quiz'; code: string }
+  | { kind: 'daily' }
+  | { kind: 'none' };
+
+const SAFE = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function encodeStartParam(p: StartParam): string {
+  switch (p.kind) {
+    case 'session':
+      return `s_${p.sessionId}`;
+    case 'referral':
+      return `r_${p.referrerId}`;
+    case 'quiz':
+      return `q_${p.code}`;
+    case 'daily':
+      return 'd';
+    default:
+      return '';
+  }
+}
+
+export function parseStartParam(raw: string | null | undefined): StartParam {
+  if (!raw || raw.length > 512) return { kind: 'none' };
+  if (raw === 'd') return { kind: 'daily' };
+  const [prefix, ...rest] = raw.split('_');
+  const value = rest.join('_');
+  if (!SAFE.test(value)) return { kind: 'none' };
+  if (prefix === 's') return { kind: 'session', sessionId: value };
+  if (prefix === 'q') return { kind: 'quiz', code: value };
+  if (prefix === 'r' && /^\d{1,15}$/.test(value)) return { kind: 'referral', referrerId: Number(value) };
+  return { kind: 'none' };
+}
+
+export function miniAppLink(botUsername: string, appShortName: string, p: StartParam): string {
+  const sp = encodeStartParam(p);
+  const base = `https://t.me/${botUsername}/${appShortName}`;
+  return sp ? `${base}?startapp=${sp}` : base;
+}

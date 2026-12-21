@@ -1,0 +1,50 @@
+import { initData } from './telegram';
+import { demoApi } from './demo';
+
+const API = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ?? '';
+/** Lokal ishlab chiqish: backend ALLOW_DEV_AUTH=true bo'lsa VITE_DEV_AUTH=dev:1:Ali */
+const DEV_AUTH_ENV = (import.meta.env.VITE_DEV_AUTH as string | undefined) ?? '';
+// dev build'da bir nechta o'yinchini sinash: localStorage['bilimdon-dev-auth'] = 'dev:2:Vali'
+const DEV_AUTH = DEV_AUTH_ENV ? (localStorage.getItem('bilimdon-dev-auth') || DEV_AUTH_ENV) : '';
+const auth = initData || DEV_AUTH;
+
+/** Backend manzili yo'q yoki Telegram tashqarisida bo'lsa — demo rejim (lokal ma'lumotlar). */
+export const isDemo = !API || !auth;
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+
+export async function api<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  if (isDemo) return demoApi<T>(path, opts);
+  const res = await fetch(API + path, {
+    method: opts.method ?? 'GET',
+    headers: { Authorization: `tma ${auth}`, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError((data as { error?: string }).error ?? 'Tarmoq xatosi', res.status);
+  return data as T;
+}
+
+export const wsUrl = () => {
+  const base = (import.meta.env.VITE_WS_URL as string | undefined) || API.replace(/^http/, 'ws');
+  return `${base}/ws?initData=${encodeURIComponent(auth)}`;
+};
+
+// ───────── Javob turlari ─────────
+export interface Me {
+  user: {
+    id: number; firstName: string; username: string | null; photoUrl: string | null; coins: number; xp: number; level: number;
+    streakDays: number; ratingChess: number; ratingXo: number; frame: string | null; isPremium: boolean; favoriteGames: string[];
+  };
+  subscription: { ok: boolean; missing: { chatId: number; title: string; url: string | null }[] };
+  startParam: { kind: string; sessionId?: string };
+  referralLink: string;
+  onlineNow: number;
+}
+export interface LbRow { rank: number; id: number; name: string; score: number; frame?: string | null }
+export interface DailyWord { day: string; maxTries: number; solved: boolean; rows: { guess: string; marks: ('correct' | 'present' | 'absent')[] }[]; answer: string | null }
+export interface Quest { id: string; title: string; progress: number; goal: number; reward: number }
+export interface ShopItem { id: string; category: string; gameSlug: string | null; title: string; priceCoins: number | null; priceStars: number | null; allowedInTournaments: boolean }
+export interface StarsProduct { sku: string; title: string; description: string; stars: number; recurring?: boolean; giftable?: boolean }

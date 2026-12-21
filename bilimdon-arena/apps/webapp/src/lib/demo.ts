@@ -1,0 +1,89 @@
+/** Demo rejim: backend'siz Vercel preview'da UI va o'yinlarni ko'rsatish uchun. Ma'lumotlar haqiqiy emas. */
+import { DAILY_WORDS, dailyKey, dailyWordIndex, isValidGuessShape, normalizeUz, scoreGuess, GAMES } from '@bilimdon/shared';
+
+const KEY = `bilimdon-demo-${dailyKey()}`;
+const load = (): { guesses: string[]; coins: number; favs: string[]; owned: string[] } =>
+  JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? { guesses: [], coins: 750, favs: ['quiz', 'shaxmat'], owned: [] };
+const save = (s: ReturnType<typeof load>) => localStorage.setItem(KEY, JSON.stringify(s));
+
+const people = ['Dilnoza', 'Jasur', 'Malika', 'Sardor', 'Nodira', 'Bekzod', 'Shahzoda', 'Otabek', 'Gulnora', 'Aziz'];
+const groups = ['Fizmat 11-B', 'Samarqand bilimdonlari', 'IT Park rezidentlari', 'Navoiy kitobxonlari', 'Toshkent shaxmatchilari', 'Andijon olimpiadachilari'];
+
+function daily(guesses: string[]) {
+  const answer = DAILY_WORDS[dailyWordIndex()]!;
+  const solved = guesses.some((g) => normalizeUz(g) === answer);
+  return { day: dailyKey(), maxTries: 6, solved, rows: guesses.map((g) => ({ guess: g, marks: scoreGuess(answer, g) })), answer: solved || guesses.length >= 6 ? answer : null };
+}
+
+export async function demoApi<T>(path: string, opts: { method?: string; body?: unknown }): Promise<T> {
+  await new Promise((r) => setTimeout(r, 120));
+  const s = load();
+  const p = path.split('?')[0];
+  const out = ((): unknown => {
+    switch (p) {
+      case '/api/me':
+        return {
+          user: { id: 1, firstName: 'Mehmon', username: null, photoUrl: null, coins: s.coins, xp: 1340, level: 4, streakDays: 3, ratingChess: 1284, ratingXo: 1190, frame: 'frame_gold', isPremium: false, favoriteGames: s.favs },
+          subscription: { ok: true, missing: [] }, startParam: { kind: 'none' }, referralLink: 'https://t.me/BilimdonArenaBot/play?startapp=r_1', onlineNow: 128,
+        };
+      case '/api/games': return GAMES;
+      case '/api/leaderboard': {
+        const league = path.includes('group_league');
+        return { period: '2026-W51', rows: (league ? groups : people).map((name, i) => ({ rank: i + 1, id: i + 2, name, score: Math.round(4800 / (i + 1.3)) })) };
+      }
+      case '/api/sessions/live':
+        return { online: 128, sessions: [
+          { id: 'demo1', gameSlug: 'shaxmat', status: 'active', chatId: -1 }, { id: 'demo2', gameSlug: 'xo', status: 'waiting', chatId: -2 },
+        ] };
+      case '/api/quests':
+        return { streakDays: 3, quests: [
+          { id: 'play3', title: "3 ta o'yin o'ynang", progress: 1, goal: 3, reward: 30 },
+          { id: 'daily_word', title: "Kunlik so'zni toping", progress: daily(s.guesses).solved ? 1 : 0, goal: 1, reward: 20 },
+        ] };
+      case '/api/daily/word': return daily(s.guesses);
+      case '/api/daily/word/guess': {
+        const g = normalizeUz((opts.body as { guess: string }).guess);
+        if (!isValidGuessShape(g)) throw new Error("5 ta harfli so'z kiriting");
+        s.guesses.push(g); save(s);
+        return daily(s.guesses);
+      }
+      case '/api/referrals':
+        return { link: 'https://t.me/BilimdonArenaBot/play?startapp=r_1', invited: 4, qualified: 2, pending: [{ games: 1, seconds: 95 }, { games: 2, seconds: 150 }],
+          milestones: [{ friends: 3, title: "3 do'st: Sandiq + emoji" }, { friends: 5, title: "5 do'st: 3 kun Premium" }] };
+      case '/api/shop':
+        return { coins: s.coins, owned: s.owned.map((itemId) => ({ itemId })), items: [
+          { id: 'frame_silver', category: 'frame', gameSlug: null, title: 'Kumush ramka', priceCoins: 300, priceStars: null, allowedInTournaments: true },
+          { id: 'frame_gold', category: 'frame', gameSlug: null, title: 'Oltin ramka', priceCoins: 800, priceStars: null, allowedInTournaments: true },
+          { id: 'frame_neon', category: 'frame', gameSlug: null, title: 'Neon ramka', priceCoins: 1200, priceStars: null, allowedInTournaments: true },
+          { id: 'frame_fire', category: 'frame', gameSlug: null, title: 'Olov ramka', priceCoins: 2000, priceStars: null, allowedInTournaments: true },
+          { id: 'badge_brain', category: 'badge', gameSlug: null, title: 'Animatsiyali "Bilimdon" nishoni', priceCoins: 600, priceStars: null, allowedInTournaments: true },
+          { id: 'skin_chess_marble', category: 'skin', gameSlug: 'shaxmat', title: 'Shaxmat: Marmar taxta', priceCoins: 700, priceStars: null, allowedInTournaments: true },
+          { id: 'boost_5050', category: 'boost', gameSlug: 'quiz', title: '50/50', priceCoins: 50, priceStars: null, allowedInTournaments: false },
+          { id: 'boost_freeze', category: 'boost', gameSlug: 'quiz', title: "Vaqtni to'xtatish (5s)", priceCoins: 70, priceStars: null, allowedInTournaments: false },
+        ], starsProducts: [
+          { sku: 'coins_500', title: '500 tanga', description: '', stars: 50 },
+          { sku: 'coins_1200', title: '1200 tanga (+20%)', description: '', stars: 100 },
+          { sku: 'coins_3000', title: '3000 tanga (+50%)', description: '', stars: 200 },
+          { sku: 'premium_month', title: 'Bilimdon Premium (1 oy)', description: 'Batafsil statistika, cheksiz shaxsiy testlar, VIP belgi', stars: 150, recurring: true },
+          { sku: 'premium_gift_month', title: "Premium sovg'a (1 oy)", description: "Do'stingizga 30 kunlik Premium", stars: 150, giftable: true },
+        ] };
+      case '/api/shop/buy': {
+        const id = (opts.body as { itemId: string }).itemId;
+        const price = { frame_silver: 300, frame_gold: 800, frame_neon: 1200, frame_fire: 2000, badge_brain: 600, skin_chess_marble: 700, boost_5050: 50, boost_freeze: 70 }[id] ?? 0;
+        if (s.coins < price) throw new Error('Tangalar yetarli emas');
+        s.coins -= price; s.owned.push(id); save(s);
+        return { coins: s.coins };
+      }
+      case '/api/payments/invoice': throw new Error("Stars to'lovi faqat Telegram ichida ishlaydi");
+      case '/api/sessions': throw new Error("Onlayn duel uchun backend kerak. Demo'da bot bilan o'ynang.");
+      default:
+        if (p.startsWith('/api/games/') && p.endsWith('/favorite')) {
+          const slug = p.split('/')[3]!;
+          s.favs = s.favs.includes(slug) ? s.favs.filter((x) => x !== slug) : [...s.favs, slug]; save(s);
+          return { favoriteGames: s.favs };
+        }
+        throw new Error('Demo: mavjud emas');
+    }
+  })();
+  return out as T;
+}

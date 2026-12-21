@@ -1,0 +1,25 @@
+{
+  "name": "bilimdon-arena",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Telegram uchun group-first Bot + Mini App o'yinlar va intellektual platforma",
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "engines": { "node": ">=20.19" },
+  "scripts": {
+    "dev:server": "npm run dev -w @bilimdon/server",
+    "dev:webapp": "npm run dev -w @bilimdon/webapp",
+    "build": "npm run build -w @bilimdon/server && npm run build -w @bilimdon/webapp",
+    "build:webapp": "npm run build -w @bilimdon/webapp",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "db:generate": "npm run db:generate -w @bilimdon/server",
+    "db:migrate": "npm run db:migrate -w @bilimdon/server",
+    "db:seed": "npm run db:seed -w @bilimdon/server"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4",
+    "@types/node": "^22.10.0"
+  }
+}
