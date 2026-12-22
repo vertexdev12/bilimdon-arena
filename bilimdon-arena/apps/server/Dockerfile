@@ -15,4 +15,4 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/apps/server/dist ./dist
 COPY --from=build /app/apps/server/drizzle ./drizzle
 EXPOSE 8080
-CMD ["sh", "-c", "node dist/migrate.js && node dist/index.js"]
+CMD ["node", "dist/index.js"]
