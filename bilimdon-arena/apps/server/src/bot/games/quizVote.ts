@@ -51,10 +51,10 @@ export class QuizVote {
 
   isOpen = (chatId: number) => this.open.has(chatId);
 
-  async start(chatId: number, isPrivate: boolean): Promise<void> {
+  async start(chatId: number, isPrivate: boolean, voteMs = this.o.voteMs ?? VOTE_MS): Promise<void> {
     const v: Vote = { closed: false, token: Math.random().toString(36).slice(2, 7), ref: null, votes: new Map(), timer: null, isPrivate };
     this.open.set(chatId, v);
-    const sec = Math.round((this.o.voteMs ?? VOTE_MS) / 1000);
+    const sec = Math.round(voteMs / 1000);
     try {
       v.ref = await this.o.transport.send(chatId, {
         html: isPrivate
@@ -66,7 +66,7 @@ export class QuizVote {
       this.open.delete(chatId);
       throw e;
     }
-    if (!isPrivate) v.timer = setTimeout(() => void this.close(chatId).catch(() => {}), this.o.voteMs ?? VOTE_MS);
+    if (!isPrivate) v.timer = setTimeout(() => void this.close(chatId).catch(() => {}), voteMs);
   }
 
   /** Tugma bosilganda: qaytgan matn foydalanuvchiga toast bo'lib ko'rsatiladi */

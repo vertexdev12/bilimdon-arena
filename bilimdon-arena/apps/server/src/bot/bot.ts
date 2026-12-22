@@ -18,7 +18,10 @@ import { quizGame } from './games/quiz';
 import { QuizVote } from './games/quizVote';
 import { rewardChatGame } from './games/rewards';
 import { HELP_TEXT, START_TEXT, BOT_COMMANDS } from './texts';
+import { listForUser, startAttempt, TournamentError } from '../modules/tournaments';
+import { seeded } from '../content/random';
 
+const fmtTime = (d: Date) => new Date(d).toLocaleString('uz', { timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const isGroup = (ctx: Context) => ctx.chat?.type === 'group' || ctx.chat?.type === 'supergroup';
 const link = (p: Parameters<typeof miniAppLink>[2]) => miniAppLink(env.BOT_USERNAME, env.MINIAPP_SHORT_NAME, p);
 
@@ -87,8 +90,10 @@ export function createBot() {
     }
   };
   const launch = async (chatId: number, game: ChatGame, arg: string) => {
-    const spec = await game.build({ chatId, arg });
-    await engine.start(chatId, spec);
+    const [spec, t] = await Promise.all([game.build({ chatId, arg }), getSetting('timing')]);
+    // Vaqtlar admin paneldan: javob vaqti o'yin bo'yicha, tanaffus umumiy
+    const answerMs = (t.answerSec[game.slug] ?? spec.roundMs / 1000) * 1000;
+    await engine.start(chatId, { ...spec, roundMs: answerMs, pauseMs: t.pauseSec * 1000, rounds: spec.rounds.map(({ ms: _ms, ...r }) => r) });
   };
 
   bot.use(async (ctx, next) => {
@@ -111,6 +116,7 @@ export function createBot() {
     const sp = parseStartParam(ctx.match);
     if (sp.kind === 'referral') await registerReferral(sp.referrerId, ctx.from.id, created);
     if (!(await gate(ctx))) return;
+    if (sp.kind === 'tournament' && ctx.chat.type === 'private') return playTournament(ctx, sp.id);
     const kb = new InlineKeyboard();
     if (ctx.chat.type === 'private') kb.webApp('🎮 O\'ynash', env.WEBAPP_URL);
     else kb.url('🎮 O\'ynash', link({ kind: 'none' }));
@@ -138,7 +144,7 @@ export function createBot() {
     try {
       // /quiz (mavzusiz) → a'zolar mavzuga ovoz beradi; /quiz tarix → darhol boshlanadi
       const busy = game.slug === 'quiz' && !arg
-        ? await exclusive(chatId, () => quizVote.start(chatId, ctx.chat!.type === 'private'))
+        ? await exclusive(chatId, async () => quizVote.start(chatId, ctx.chat!.type === 'private', (await getSetting('timing')).voteSec * 1000))
         : await exclusive(chatId, () => launch(chatId, game, arg));
       if (busy) await ctx.reply(busy);
     } catch (e) {
@@ -176,6 +182,40 @@ export function createBot() {
     if (!ctx.chat) return ctx.answerCallbackQuery();
     const text = await quizVote.vote(ctx.chat.id, ctx.from, ctx.callbackQuery.data).catch(() => "Xatolik, qayta urinib ko'ring");
     await ctx.answerCallbackQuery({ text });
+  });
+
+  // ───────── Turnirlar ─────────
+  /** Turnir o'yini botning shaxsiy chatida: hamma uchun bir xil savollar (seed), bitta urinish */
+  const playTournament = async (ctx: Context, tid: number) => {
+    const chatId = ctx.chat!.id;
+    try {
+      if (engine.isBusy(chatId) || quizVote.isOpen(chatId)) return void ctx.reply("⏳ Avval joriy o'yinni tugating (/stop).");
+      const t = await startAttempt(tid, ctx.from!.id);
+      const game = CHAT_GAMES.find((g) => g.slug === t.gameSlug);
+      if (!game) return void ctx.reply("Bu turnir o'yini topilmadi.");
+      const [spec, tm] = await Promise.all([game.build({ chatId, arg: '', rnd: seeded(t.seed) }), getSetting('timing')]);
+      await ctx.reply(`🏆 <b>${esc(t.title)}</b>\nBitta urinish — diqqat bilan o'ynang! Natija turnir jadvaliga yoziladi.`, { parse_mode: 'HTML' });
+      await engine.start(chatId, {
+        ...spec, tournamentId: t.id, pauseMs: tm.pauseSec * 1000,
+        roundMs: (tm.answerSec[game.slug] ?? 3) * 1000, rounds: spec.rounds.map(({ ms: _ms, ...r }) => r),
+      });
+    } catch (e) {
+      if (e instanceof TournamentError || e instanceof UserError) return void ctx.reply(e.message);
+      throw e;
+    }
+  };
+  bot.command('turnir', async (ctx) => {
+    if (!ctx.from) return;
+    const ts = (await listForUser(ctx.from.id)).filter((t) => t.phase === 'running' || t.phase === 'upcoming');
+    if (!ts.length) return void ctx.reply("Hozir faol turnir yo'q. Yangilari e'lon qilinadi!");
+    const kb = new InlineKeyboard();
+    const lines = ts.map((t) => {
+      kb.url(`${t.emoji} ${t.title}`, link({ kind: 'tournament', id: t.id })).row();
+      const fee = t.entryFeeStars ? `${t.entryFeeStars} ⭐` : 'bepul';
+      const when = t.phase === 'running' ? `tugaydi: ${fmtTime(t.endsAt)}` : `boshlanadi: ${fmtTime(t.startsAt)}`;
+      return `${t.emoji} <b>${esc(t.title)}</b> — ${t.gameTitle}\n   Kirish: ${fee} · ${t.players} qatnashchi · ${when}`;
+    });
+    await ctx.reply(`🏆 <b>Turnirlar</b>\n\n${lines.join('\n\n')}\n\nQo'shilish va jadval — Mini App'da:`, { parse_mode: 'HTML', reply_markup: kb });
   });
 
   // ───────── Mini App o'yinlari (guruhdan chaqiruv) ─────────
@@ -261,7 +301,14 @@ export function createBot() {
   });
   bot.on('message:successful_payment', async (ctx) => {
     const res = await fulfillPayment(ctx.from.id, ctx.message.successful_payment);
-    if (!res.duplicate && res.product) await ctx.reply(`⭐ Rahmat! "${res.product.title}" faollashtirildi.`);
+    if (res.duplicate || !res.product) return;
+    if ('tournamentId' in res && res.tournamentId) {
+      await ctx.reply(`⭐ Rahmat! Siz turnir qatnashchisisiz. Turnir boshlangach o'ynash tugmasini bosing.`, {
+        reply_markup: new InlineKeyboard().url("🏆 Turnirni ochish", link({ kind: 'tournament', id: res.tournamentId })),
+      });
+      return;
+    }
+    await ctx.reply(`⭐ Rahmat! "${res.product.title}" faollashtirildi.`);
   });
 
   // ───────── Admin (shaxsiy chat) ─────────

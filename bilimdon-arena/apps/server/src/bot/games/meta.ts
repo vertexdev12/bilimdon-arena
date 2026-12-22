@@ -1,6 +1,6 @@
 import { getGame } from '@bilimdon/shared';
 
-/** Barcha guruh o'yinlarida bitta savolga javob berish vaqti (ms). Bitta joyda o'zgartiriladi. */
+/** Standart javob vaqti (ms). Haqiqiy vaqt admin paneldagi "timing" sozlamasidan olinadi (bot.ts → launch). */
 export const ROUND_MS = 3_000;
 
 /** Registry'dagi nom va emoji */

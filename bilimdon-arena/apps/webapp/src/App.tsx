@@ -13,12 +13,14 @@ import { DailyWord } from './games/DailyWord';
 import { Duel, OnlineGame } from './games/GameView';
 import { BoltaGame } from './games/BoltaGame';
 import { Admin } from './screens/Admin';
+import { TournamentView } from './screens/Tournaments';
 
 export type Overlay =
   | { kind: 'daily' }
   | { kind: 'bolta' }
   | { kind: 'admin' }
-  | { kind: 'duel'; gameSlug: string }
+  | { kind: 'tournament'; id: number }
+  | { kind: 'duel'; gameSlug: string; n?: number }
   | { kind: 'session'; sessionId: string; gameSlug: string; spectate?: boolean };
 
 export function App() {
@@ -35,6 +37,7 @@ export function App() {
       const sp = parseStartParam(startParam);
       if (sp.kind === 'daily') setOverlay({ kind: 'daily' });
       if (sp.kind === 'game' && sp.slug === 'bolta') setOverlay({ kind: 'bolta' });
+      if (sp.kind === 'tournament') setOverlay({ kind: 'tournament', id: sp.id });
       if (sp.kind === 'session') {
         const s = await api<{ gameSlug: string; status: string }>(`/api/sessions/${sp.sessionId}`).catch(() => null);
         if (s) setOverlay({ kind: 'session', sessionId: sp.sessionId, gameSlug: s.gameSlug, spectate: s.status === 'active' });
@@ -54,8 +57,14 @@ export function App() {
   if (!me) return <div className="center"><div className="loader" aria-label="Yuklanmoqda" /></div>;
   if (!me.subscription.ok && !gatePassed) return <SubscriptionGate missing={me.subscription.missing} onPass={() => setGatePassed(true)} />;
 
+  /** O'yin tugagach: "O'yinlar sahifasi" va "Yangi o'yin" tugmalari */
+  const end = (gameSlug: string) => ({
+    onGames: () => { setOverlay(null); setTab('games'); },
+    onNew: () => setOverlay({ kind: 'duel', gameSlug, n: Date.now() }),
+  });
+
   if (overlay) {
-    const title = overlay.kind === 'daily' ? "Bugungi so'z" : overlay.kind === 'bolta' ? 'Bolta' : overlay.kind === 'admin' ? 'Admin panel' : getGame(overlay.gameSlug)?.title;
+    const title = overlay.kind === 'daily' ? "Bugungi so'z" : overlay.kind === 'bolta' ? 'Bolta' : overlay.kind === 'admin' ? 'Admin panel' : overlay.kind === 'tournament' ? 'Turnir' : getGame(overlay.gameSlug)?.title;
     return (
       <div className="overlay">
         <header className="overlay-head">
@@ -65,8 +74,9 @@ export function App() {
         {overlay.kind === 'daily' && <DailyWord />}
         {overlay.kind === 'bolta' && <BoltaGame />}
         {overlay.kind === 'admin' && <Admin />}
-        {overlay.kind === 'duel' && <Duel gameSlug={overlay.gameSlug} />}
-        {overlay.kind === 'session' && <OnlineGame sessionId={overlay.sessionId} gameSlug={overlay.gameSlug} spectate={overlay.spectate} />}
+        {overlay.kind === 'tournament' && <TournamentView id={overlay.id} open={setOverlay} />}
+        {overlay.kind === 'duel' && <Duel key={overlay.n ?? 0} gameSlug={overlay.gameSlug} {...end(overlay.gameSlug)} />}
+        {overlay.kind === 'session' && <OnlineGame key={overlay.sessionId} sessionId={overlay.sessionId} gameSlug={overlay.gameSlug} spectate={overlay.spectate} {...end(overlay.gameSlug)} />}
       </div>
     );
   }

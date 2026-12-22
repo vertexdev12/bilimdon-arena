@@ -196,6 +196,18 @@ p { margin: 0; }
 .bolta-result { position: absolute; inset: 22% 16px auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-m); padding: 20px 18px; text-align: center; display: grid; gap: 6px; }
 .bolta-score { font: 800 56px/1 var(--display); color: var(--gold); }
 
+/* Turnirlar */
+.tour-hero { display: flex; gap: 14px; align-items: center; padding: 16px; border-radius: var(--radius-m); background: linear-gradient(150deg, var(--tile-deep), var(--lapis-2)); border: 1px solid var(--gold); }
+.tour-hero h2 { font: 800 22px/1.15 var(--display); }
+.tour-emoji { font-size: 44px; }
+.tour-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+.tour-facts div { border: 1px solid var(--line); border-radius: var(--radius-s); padding: 8px 10px; }
+.tour-facts dt { color: var(--muted); font-size: 12px; } .tour-facts dd { font-weight: 700; margin: 2px 0 0; font-size: 13px; }
+.prizes { list-style: none; padding: 0; display: grid; gap: 6px; }
+.prizes li { padding: 8px 12px; border-radius: var(--radius-s); background: var(--surface); }
+.field select { width: 100%; padding: 10px 12px; border-radius: var(--radius-s); border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; }
+.prize-row { margin-bottom: 6px; } .prize-row input { width: 100px; }
+
 /* Guruhlarim */
 .group-card { margin-bottom: 18px; }
 .group-card h3 { margin-bottom: 2px; }
@@ -217,3 +229,45 @@ p { margin: 0; }
   background: linear-gradient(160deg, #3A2E6E, #D2425A); color: var(--porcelain); }
 .home-arcade p { color: #F4D9E0; font-size: 13px; margin-top: 4px; }
 .home-arcade .emoji { font-size: 34px; width: 44px; }
+
+/* Shaxmat: piyodani aylantirish */
+.chess-wrap { position: relative; width: min(100%, 440px); margin: 0 auto; }
+.promo { position: absolute; inset: 0; z-index: 5; display: grid; place-content: center; gap: 12px; text-align: center;
+  background: rgba(8, 16, 40, .82); border-radius: var(--radius-s); color: var(--porcelain); font-weight: 700; }
+.promo-row { display: flex; gap: 8px; justify-content: center; }
+.promo-btn { display: grid; gap: 4px; place-items: center; width: 70px; padding: 10px 0; border-radius: var(--radius-s); border: 2px solid var(--gold);
+  background: #E9D6A8; color: var(--lapis); cursor: pointer; }
+.promo-btn small { font-size: 11px; font-weight: 700; }
+.promo-btn:focus-visible, .promo-btn:hover { background: var(--gold); }
+
+/* O'yin yakuni */
+.gameover { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 20px; background: rgba(6, 12, 30, .72); animation: go-fade .3s ease-out both; }
+.go-card { position: relative; width: min(100%, 340px); padding: 26px 20px 20px; text-align: center; border-radius: var(--radius-m);
+  background: var(--lapis-2); border: 1px solid var(--line); box-shadow: 0 20px 60px rgba(0,0,0,.45); animation: go-pop .45s cubic-bezier(.2,1.4,.4,1) both; }
+.go-card h2 { font: 800 28px/1.1 var(--display); margin: 6px 0 4px; }
+.go-icon { display: inline-block; height: 84px; font-size: 72px; line-height: 84px; font-family: "Segoe UI Symbol", "DejaVu Sans", sans-serif; }
+.go-actions { display: grid; gap: 8px; margin-top: 18px; }
+.gameover.win .go-card { border-color: var(--gold); }
+.gameover.win h2 { color: var(--gold); }
+.gameover.win .go-icon { color: var(--gold); animation: go-crown 1.2s ease-in-out .35s infinite alternate; }
+.gameover.lose .go-icon { color: #C7D3EE; transform-origin: 50% 100%; animation: go-topple 1.1s ease-in-out .25s both; }
+.gameover.lose h2 { color: #C7D3EE; }
+.gameover.draw .go-icon { animation: go-sway 1.6s ease-in-out .3s infinite alternate; }
+.burst { position: absolute; inset: 0; pointer-events: none; display: grid; place-items: center; }
+.burst i { position: absolute; width: 10px; height: 16px; border-radius: 2px; background: var(--gold); opacity: 0;
+  transform: rotate(var(--a)) translateY(0); animation: go-burst 1.1s ease-out calc(.25s + var(--d)) both; }
+.burst i:nth-child(3n) { background: var(--tile); } .burst i:nth-child(3n+1) { background: var(--pomegranate); }
+@keyframes go-fade { from { opacity: 0; } }
+@keyframes go-pop { from { opacity: 0; transform: scale(.7) translateY(30px); } }
+@keyframes go-crown { from { transform: translateY(0) rotate(-4deg); } to { transform: translateY(-8px) rotate(4deg); } }
+@keyframes go-topple { 0% { transform: rotate(0); } 10% { transform: rotate(-6deg); } 20% { transform: rotate(6deg); } 30% { transform: rotate(-4deg); } 40% { transform: rotate(0); } 70% { transform: rotate(-32deg); } 82% { transform: rotate(-26deg); } 100% { transform: rotate(-30deg); opacity: .6; } }
+@keyframes go-sway { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
+@keyframes go-burst { 0% { opacity: 1; transform: rotate(var(--a)) translateY(0) scale(.6); } 100% { opacity: 0; transform: rotate(var(--a)) translateY(-46vmin) rotate(220deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .gameover, .go-card, .go-icon, .burst i { animation: none !important; }
+  .burst { display: none; }
+}
+.form-grid > * { min-width: 0; }
+.field input, .field select { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.tag { white-space: nowrap; }
+.prize-row { flex-wrap: nowrap; } .prize-row .field { flex: 1; } .prize-row input { width: 100%; }

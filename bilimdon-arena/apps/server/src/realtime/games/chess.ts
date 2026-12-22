@@ -43,9 +43,11 @@ export const chessGame: RealtimeGame<ChessState> = {
     if (clocks[seat] <= 0) throw new Error('Vaqt tugagan');
     const m = move as { from?: string; to?: string; promotion?: string };
     if (!m?.from || !m?.to) throw new Error("Noto'g'ri yurish");
+    // Piyoda oxirgi qatorga yetsa — o'yinchi tanlagan dona (farzin, ruh, fil, ot)
+    const promotion = (['q', 'r', 'b', 'n'] as const).find((p) => p === m.promotion) ?? 'q';
     let res;
     try {
-      res = c.move({ from: m.from, to: m.to, promotion: (m.promotion as 'q') ?? 'q' });
+      res = c.move({ from: m.from, to: m.to, promotion });
     } catch {
       throw new Error('Qoidaga zid yurish');
     }

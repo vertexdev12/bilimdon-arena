@@ -55,6 +55,14 @@ describe('API', () => {
     expect(eco.json().premiumMonthlyStars).toBe(99);
     expect((await app.inject({ method: 'PUT', url: '/api/admin/settings/economy', headers: as(900), payload: { premiumMonthlyStars: -5 } })).statusCode).toBe(400);
 
+    // o'yin vaqtlari: bitta o'yinni o'zgartirish qolganlarini saqlaydi; chegaradan tashqari qiymat rad etiladi
+    const tm = await app.inject({ method: 'PUT', url: '/api/admin/settings/timing', headers: as(900), payload: { answerSec: { bayroq: 7 }, voteSec: 20 } });
+    expect(tm.statusCode).toBe(200);
+    expect(tm.json()).toMatchObject({ answerSec: { bayroq: 7, quiz: 3, matematika: 3 }, voteSec: 20, pauseSec: 3 });
+    expect((await app.inject({ method: 'PUT', url: '/api/admin/settings/timing', headers: as(900), payload: { answerSec: { quiz: 1 } } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/admin/settings/timing', headers: as(5), payload: { pauseSec: 5 } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/api/admin/settings', headers: as(900) })).json().timing.answerSec.bayroq).toBe(7);
+
     await app.inject({ method: 'POST', url: '/api/admin/users/5/ban', headers: as(900), payload: { banned: true } });
     expect((await app.inject({ url: '/api/me', headers: as(5) })).statusCode).toBe(403);
     expect((await app.inject({ method: 'POST', url: '/api/admin/users/900/ban', headers: as(900), payload: { banned: true } })).statusCode).toBe(400);

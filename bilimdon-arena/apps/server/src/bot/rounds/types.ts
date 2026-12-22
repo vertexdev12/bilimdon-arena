@@ -33,6 +33,10 @@ export interface GameSpec {
   roundMs: number;
   /** boshlanishdagi qo'shimcha izoh (HTML) */
   intro?: string;
+  /** turnir o'yini bo'lsa — natija turnir jadvaliga yoziladi */
+  tournamentId?: number;
+  /** raundlar orasidagi tanaffus (ms); berilmasa dvigatel standarti */
+  pauseMs?: number;
 }
 
 export interface Button { text: string; data: string }

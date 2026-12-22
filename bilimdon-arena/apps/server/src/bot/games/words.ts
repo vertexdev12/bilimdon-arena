@@ -5,12 +5,12 @@ import { meta, ROUND_MS } from './meta';
 
 export const wordsGame: ChatGame = {
   slug: 'soz',
-  build() {
+  build({ rnd }) {
     return {
       ...meta('soz'),
       roundMs: ROUND_MS,
       intro: "🔤 Harflardan so'z tuzing va chatga yozing. Birinchi to'g'ri yozgan ochkoni oladi!",
-      rounds: wordPuzzles(10).map((w) => ({
+      rounds: wordPuzzles(10, rnd).map((w) => ({
         kind: 'text' as const,
         prompt: `<b>${w.scrambled.map((l) => esc(l.toUpperCase())).join(' · ')}</b>`,
         answers: [w.word],

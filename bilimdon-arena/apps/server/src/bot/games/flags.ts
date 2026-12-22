@@ -6,9 +6,9 @@ const recent = new RecentMemory(120);
 
 export const flagsGame: ChatGame = {
   slug: 'bayroq',
-  build({ chatId }) {
-    const qs = flagQuestions(10, Math.random, recent.get(chatId));
-    recent.add(chatId, qs.map((q) => q.country.code));
+  build({ chatId, rnd }) {
+    const qs = flagQuestions(10, rnd, rnd ? undefined : recent.get(chatId));
+    if (!rnd) recent.add(chatId, qs.map((q) => q.country.code));
     return {
       ...meta('bayroq'),
       roundMs: ROUND_MS,

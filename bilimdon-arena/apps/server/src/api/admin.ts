@@ -6,10 +6,12 @@ import { isAdmin } from '../config/env';
 import { db, schema } from '../db/client';
 import { requireAuth } from './auth';
 import { activeChannels, addChannel, removeChannel, setChannelActive } from '../modules/subscription';
-import { getSetting, setSetting } from '../modules/settings';
+import { getSetting, setSetting, TIMED_GAMES } from '../modules/settings';
 import { addPremiumDays, hasAppPremium } from '../modules/users';
 import { changeCoins } from '../modules/coins';
 import { rooms } from '../realtime/rooms';
+import { tgApi } from '../modules/telegramApi';
+import { TOURNAMENT_GAMES, cancelTournament, createTournament, finishTournament, listForAdmin, standings } from '../modules/tournaments';
 
 const bad = (msg: string, statusCode = 400) => Object.assign(new Error(msg), { statusCode });
 const idParam = (req: FastifyRequest) => z.coerce.number().int().parse((req.params as { id: string }).id);
@@ -28,6 +30,11 @@ const SETTINGS_SCHEMAS = {
     dailyCoinCap: z.number().int().min(0).max(100_000),
     referralRewardCoins: z.number().int().min(0).max(100_000),
     premiumMonthlyStars: z.number().int().min(1).max(10_000),
+  }).partial(),
+  timing: z.object({
+    answerSec: z.object(Object.fromEntries(TIMED_GAMES.map((g) => [g, z.number().int().min(2).max(120)]))).partial(),
+    pauseSec: z.number().int().min(1).max(30),
+    voteSec: z.number().int().min(3).max(60),
   }).partial(),
 } as const;
 
@@ -135,11 +142,16 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   // ───────── Sozlamalar (obuna, iqtisod: Premium narxi, kunlik tanga limiti, referal mukofoti) ─────────
   app.get('/api/admin/settings', async (req) => {
     await requireAdmin(req);
-    return { subscription: await getSetting('subscription'), economy: await getSetting('economy'), channels: await activeChannels() };
+    return { subscription: await getSetting('subscription'), economy: await getSetting('economy'), timing: await getSetting('timing'), channels: await activeChannels() };
   });
   app.put('/api/admin/settings/:key', async (req) => {
     await requireAdmin(req);
     const key = (req.params as { key: string }).key;
+    if (key === 'timing') {
+      const b = SETTINGS_SCHEMAS.timing.parse(req.body);
+      const cur = await getSetting('timing');
+      return setSetting('timing', { ...b, answerSec: { ...cur.answerSec, ...(b.answerSec as Record<string, number> | undefined) } });
+    }
     if (key !== 'subscription' && key !== 'economy') throw bad("Noma'lum kalit", 404);
     return setSetting(key, SETTINGS_SCHEMAS[key].parse(req.body));
   });
@@ -162,15 +174,37 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   });
 
   // ───────── Turnirlar ─────────
+  // ───────── Turnirlar: admin yaratadi, o'yinni, Stars narxini va sovrinlarni belgilaydi ─────────
+  app.get('/api/admin/tournaments', async (req) => {
+    await requireAdmin(req);
+    return { games: TOURNAMENT_GAMES, tournaments: await listForAdmin() };
+  });
   app.post('/api/admin/tournaments', async (req) => {
     await requireAdmin(req);
     const b = z.object({
-      title: z.string(), gameSlug: z.string(), kind: z.enum(['timed', 'daily_challenge', 'sponsored']).default('timed'),
-      startsAt: z.coerce.date(), endsAt: z.coerce.date(), entryFeeCoins: z.number().int().min(0).default(0),
-      prizes: z.array(z.object({ place: z.number().int(), coins: z.number().int().optional(), premiumDays: z.number().int().optional(), item: z.string().optional() })).default([]),
-      boostsAllowed: z.boolean().default(false), sponsorName: z.string().optional(), sponsorLogoUrl: z.string().url().optional(), sponsorUrl: z.string().url().optional(),
+      title: z.string().trim().min(3).max(60),
+      gameSlug: z.enum(TOURNAMENT_GAMES),
+      startsAt: z.coerce.date(), endsAt: z.coerce.date(),
+      entryFeeStars: z.number().int().min(0).max(10_000).default(0),
+      prizes: z.array(z.object({ place: z.number().int().min(1).max(100), coins: z.number().int().min(0).max(1_000_000).optional(), premiumDays: z.number().int().min(0).max(365).optional() })).max(20).default([]),
+      sponsorName: z.string().max(60).optional(), sponsorUrl: z.string().url().optional(),
     }).parse(req.body);
-    const [t] = await db.insert(schema.tournaments).values(b).returning();
-    return t;
+    return createTournament(b);
+  });
+  app.get('/api/admin/tournaments/:id', async (req) => {
+    await requireAdmin(req);
+    return { standings: await standings(idParam(req), 200) };
+  });
+  /** Muddatidan oldin yakunlash: o'rinlar va sovrinlar beriladi */
+  app.post('/api/admin/tournaments/:id/finish', async (req) => {
+    await requireAdmin(req);
+    const r = await finishTournament(idParam(req), tgApi);
+    if (!r) throw bad('Turnir allaqachon yakunlangan yoki bekor qilingan');
+    return { ok: true, winners: r.winners };
+  });
+  /** Bekor qilish: Stars bilan kirganlarga to'lov qaytariladi */
+  app.post('/api/admin/tournaments/:id/cancel', async (req) => {
+    await requireAdmin(req);
+    return cancelTournament(idParam(req), tgApi);
   });
 }

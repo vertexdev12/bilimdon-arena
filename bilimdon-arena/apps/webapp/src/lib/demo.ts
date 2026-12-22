@@ -7,6 +7,17 @@ const load = (): { guesses: string[]; coins: number; favs: string[]; owned: stri
 const save = (s: ReturnType<typeof load>) => localStorage.setItem(KEY, JSON.stringify(s));
 
 const demoRuns = new Map<string, number>();
+const demoTournaments = () => {
+  const h = 3600_000, now = Date.now();
+  return [
+    { id: 1, title: 'Bayroq kubogi', gameSlug: 'bayroq', gameTitle: 'Bayroq', emoji: '🚩', startsAt: new Date(now - 2 * h).toISOString(), endsAt: new Date(now + 20 * h).toISOString(),
+      phase: 'running' as const, entryFeeStars: 25, prizes: [{ place: 1, coins: 2000, premiumDays: 30 }, { place: 2, coins: 1000 }, { place: 3, coins: 500 }],
+      sponsorName: null, mode: 'single' as const, players: 48, me: { joined: false, played: false, score: 0, place: null } },
+    { id: 2, title: 'Bolta haftaligi', gameSlug: 'bolta', gameTitle: 'Bolta', emoji: '🪓', startsAt: new Date(now + 5 * h).toISOString(), endsAt: new Date(now + 7 * 24 * h).toISOString(),
+      phase: 'upcoming' as const, entryFeeStars: 0, prizes: [{ place: 1, coins: 1000, premiumDays: 7 }], sponsorName: 'Kitob uyi', mode: 'best' as const, players: 12,
+      me: { joined: true, played: false, score: 0, place: null } },
+  ];
+};
 const people = ['Dilnoza', 'Jasur', 'Malika', 'Sardor', 'Nodira', 'Bekzod', 'Shahzoda', 'Otabek', 'Gulnora', 'Aziz'];
 const groups = ['Fizmat 11-B', 'Samarqand bilimdonlari', 'IT Park rezidentlari', 'Navoiy kitobxonlari', 'Toshkent shaxmatchilari', 'Andijon olimpiadachilari'];
 
@@ -75,6 +86,10 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
         s.coins -= price; s.owned.push(id); save(s);
         return { coins: s.coins };
       }
+      case '/api/tournaments':
+        return { tournaments: demoTournaments() };
+      case '/api/admin/tournaments':
+        return { games: ['quiz', 'bayroq', 'matematika', 'soz', 'maqol', 'emoji', 'bolta'], tournaments: demoTournaments().map((t) => ({ ...t, starsCollected: t.players * t.entryFeeStars })) };
       case '/api/groups/mine':
         return { globalRank: { rank: 42, score: 750 }, groups: [
           { id: -1, title: 'Fizmat 11-B', myRank: 2, myPoints: 640, rows: people.slice(0, 5).map((name, i) => ({ rank: i + 1, id: 300 + i, name, score: 900 - i * 130 })) },
@@ -112,7 +127,8 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
         ] };
       case '/api/admin/settings':
         return { economy: { dailyCoinCap: 500, referralRewardCoins: 100, premiumMonthlyStars: 150 },
-          subscription: { enabled: false, checkInGroups: false, exemptTelegramPremium: false, exemptAppPremium: true }, channels: [] };
+          subscription: { enabled: false, checkInGroups: false, exemptTelegramPremium: false, exemptAppPremium: true }, channels: [],
+          timing: { answerSec: { quiz: 3, bayroq: 3, matematika: 3, soz: 3, maqol: 3, emoji: 3, ugc: 3 }, pauseSec: 3, voteSec: 12 } };
       case '/api/payments/invoice': throw new Error("Stars to'lovi faqat Telegram ichida ishlaydi");
       case '/api/sessions': throw new Error("Onlayn duel uchun backend kerak. Demo'da bot bilan o'ynang.");
       default:
@@ -121,6 +137,11 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
           s.favs = s.favs.includes(slug) ? s.favs.filter((x) => x !== slug) : [...s.favs, slug]; save(s);
           return { favoriteGames: s.favs };
         }
+        if (p.startsWith('/api/tournaments/') && !p.endsWith('/join')) {
+          const t = demoTournaments().find((x) => x.id === Number(p.split('/')[3])) ?? demoTournaments()[0]!;
+          return { tournament: t, playLink: 'https://t.me/', standings: people.slice(0, 8).map((name, i) => ({ rank: i + 1, id: 500 + i, name, score: t.mode === 'best' ? 180 - i * 17 : 10 - Math.floor(i / 2), timeMs: 9000 + i * 1300 })) };
+        }
+        if (p.endsWith('/join')) throw new Error("Demo rejimda qo'shilib bo'lmaydi — Telegram ichida oching");
         if (p.startsWith('/api/admin/')) throw new Error("Demo rejimda o'zgarishlar saqlanmaydi");
         throw new Error('Demo: mavjud emas');
     }

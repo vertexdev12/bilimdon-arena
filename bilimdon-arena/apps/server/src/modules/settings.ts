@@ -17,11 +17,23 @@ export interface SettingsMap {
     referralRewardCoins: number;
     premiumMonthlyStars: number;
   };
+  /** Guruh o'yinlarining vaqtlari (soniyada) — admin paneldan o'zgartiriladi */
+  timing: {
+    /** o'yin slug → bitta savolga javob berish vaqti */
+    answerSec: Record<string, number>;
+    /** savollar orasidagi tanaffus (to'g'ri javob ko'rsatiladi) */
+    pauseSec: number;
+    /** viktorina mavzusiga ovoz berish vaqti */
+    voteSec: number;
+  };
 }
+
+export const TIMED_GAMES = ['quiz', 'bayroq', 'matematika', 'soz', 'maqol', 'emoji', 'ugc'] as const;
 
 export const DEFAULT_SETTINGS: SettingsMap = {
   subscription: { enabled: false, exemptTelegramPremium: false, exemptAppPremium: true, checkInGroups: false },
   economy: { dailyCoinCap: 500, referralRewardCoins: 100, premiumMonthlyStars: 150 },
+  timing: { answerSec: Object.fromEntries(TIMED_GAMES.map((g) => [g, 3])), pauseSec: 3, voteSec: 12 },
 };
 
 const cache = new Map<string, { v: unknown; at: number }>();
@@ -31,7 +43,10 @@ export async function getSetting<K extends keyof SettingsMap>(key: K): Promise<S
   const c = cache.get(key);
   if (c && Date.now() - c.at < TTL) return c.v as SettingsMap[K];
   const row = await db.query.appSettings.findFirst({ where: eq(schema.appSettings.key, key) });
-  const v = { ...DEFAULT_SETTINGS[key], ...((row?.value as object) ?? {}) } as SettingsMap[K];
+  const stored = (row?.value as Record<string, unknown>) ?? {};
+  const v = { ...DEFAULT_SETTINGS[key], ...stored } as SettingsMap[K];
+  // timing.answerSec — yangi qo'shilgan o'yinlar standart qiymatni olsin
+  if (key === 'timing') (v as SettingsMap['timing']).answerSec = { ...DEFAULT_SETTINGS.timing.answerSec, ...(stored.answerSec as object ?? {}) };
   cache.set(key, { v, at: Date.now() });
   return v;
 }

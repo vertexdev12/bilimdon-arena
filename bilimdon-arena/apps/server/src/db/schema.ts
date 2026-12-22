@@ -163,8 +163,13 @@ export const tournaments = pgTable('tournaments', {
   kind: text('kind').notNull().default('timed'), // timed | daily_challenge | sponsored
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
   endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
-  status: text('status').notNull().default('scheduled'), // scheduled | running | finished
+  status: text('status').notNull().default('scheduled'), // scheduled | finished | cancelled (running = startsAt..endsAt oralig'i)
   entryFeeCoins: integer('entry_fee_coins').notNull().default(0),
+  /** kirish narxi Telegram Stars'da (0 — bepul). Admin belgilaydi */
+  entryFeeStars: integer('entry_fee_stars').notNull().default(0),
+  /** savollar to'plami uchun seed — hamma qatnashchiga bir xil savollar */
+  seed: integer('seed').notNull().default(0),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
   prizes: jsonb('prizes').$type<{ place: number; coins?: number; premiumDays?: number; item?: string }[]>().notNull().default([]),
   boostsAllowed: boolean('boosts_allowed').notNull().default(false), // rasmiy turnirlarda adolat
   // homiy / o'quv markazi brendlash
@@ -178,6 +183,13 @@ export const tournamentEntries = pgTable('tournament_entries', {
   tournamentId: integer('tournament_id').notNull().references(() => tournaments.id, { onDelete: 'cascade' }),
   userId: tgId('user_id').notNull().references(() => users.id),
   score: integer('score').notNull().default(0),
+  /** teng ochkoda tezroq bo'lgan yuqorida (ms) */
+  timeMs: integer('time_ms').notNull().default(0),
+  /** savolli turnirda bitta urinish: boshlangan zahoti true */
+  played: boolean('played').notNull().default(false),
+  /** Stars bilan kirgan bo'lsa — qaytarish (refund) uchun */
+  chargeId: text('charge_id'),
+  place: integer('place'),
   joinedAt: createdAt(),
 }, (t) => [primaryKey({ columns: [t.tournamentId, t.userId] })]);
 

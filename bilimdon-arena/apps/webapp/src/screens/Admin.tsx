@@ -1,17 +1,20 @@
 /** Admin panel: statistika, foydalanuvchilar (tanga, Premium, bloklash), do'kon narxlari, iqtisod sozlamalari. */
 import { useCallback, useEffect, useState } from 'react';
+import { getGame } from '@bilimdon/shared';
 import { api } from '../lib/api';
+import { PHASE, prizeText, type Prize, type Tournament } from './Tournaments';
 import { haptic } from '../lib/telegram';
 
 interface Stats { users: number; newToday: number; active24h: number; premium: number; banned: number; groups: number; payments: number; stars: number; online: number }
 interface AdminUser { id: number; firstName: string; username: string | null; coins: number; level: number; isPremium: boolean; premiumUntil: string | null; isBanned: boolean; isAdmin: boolean; lastSeenAt: string | null }
 interface Item { id: string; category: string; title: string; priceCoins: number | null; priceStars: number | null; isActive: boolean }
 interface Economy { dailyCoinCap: number; referralRewardCoins: number; premiumMonthlyStars: number }
+interface Timing { answerSec: Record<string, number>; pauseSec: number; voteSec: number }
 interface Sub { enabled: boolean; checkInGroups: boolean; exemptTelegramPremium: boolean; exemptAppPremium: boolean }
 
 const CATEGORY: Record<string, string> = { frame: 'Ramka', badge: 'Nishon', skin: "O'yin dizayni", boost: 'Kuchaytirgich', coins: 'Tanga paketi', premium: 'Premium' };
 
-const TABS = [['stats', 'Statistika'], ['users', 'Foydalanuvchilar'], ['prices', 'Narxlar'], ['settings', 'Sozlamalar']] as const;
+const TABS = [['stats', 'Statistika'], ['users', 'Foydalanuvchilar'], ['tournaments', 'Turnirlar'], ['prices', 'Narxlar'], ['settings', 'Sozlamalar']] as const;
 type TabId = typeof TABS[number][0];
 
 export function Admin() {
@@ -27,6 +30,7 @@ export function Admin() {
       {toast && <p className="toast" role="status">{toast}</p>}
       {tab === 'stats' && <StatsTab />}
       {tab === 'users' && <UsersTab say={say} fail={fail} />}
+      {tab === 'tournaments' && <TournamentsTab say={say} fail={fail} />}
       {tab === 'prices' && <PricesTab say={say} fail={fail} />}
       {tab === 'settings' && <SettingsTab say={say} fail={fail} />}
     </div>
@@ -164,10 +168,13 @@ function PricesTab({ say, fail }: Notify) {
 function SettingsTab({ say, fail }: Notify) {
   const [eco, setEco] = useState<Economy | null>(null);
   const [sub, setSub] = useState<Sub | null>(null);
+  const [tm, setTm] = useState<Timing | null>(null);
   useEffect(() => {
-    api<{ economy: Economy; subscription: Sub }>('/api/admin/settings').then((r) => { setEco(r.economy); setSub(r.subscription); }).catch(fail);
+    api<{ economy: Economy; subscription: Sub; timing: Timing }>('/api/admin/settings').then((r) => { setEco(r.economy); setSub(r.subscription); setTm(r.timing); }).catch(fail);
   }, [fail]);
-  if (!eco || !sub) return <div className="loader" aria-label="Yuklanmoqda" />;
+  if (!eco || !sub || !tm) return <div className="loader" aria-label="Yuklanmoqda" />;
+  const saveTiming = () => api<Timing>('/api/admin/settings/timing', { method: 'PUT', body: tm }).then((r) => { setTm(r); say("O'yin vaqtlari saqlandi. Keyingi o'yindan kuchga kiradi."); }).catch(fail);
+  const sec = (v: string) => Math.max(1, Math.round(Number(v) || 0));
   const saveEco = () => api<Economy>('/api/admin/settings/economy', { method: 'PUT', body: eco }).then((r) => { setEco(r); say('Iqtisod sozlamalari saqlandi'); }).catch(fail);
   const toggle = (k: keyof Sub) => api<Sub>('/api/admin/settings/subscription', { method: 'PUT', body: { [k]: !sub[k] } }).then((r) => { setSub(r); say('Saqlandi'); }).catch(fail);
   const field = (k: keyof Economy, label: string) => (
@@ -183,6 +190,23 @@ function SettingsTab({ say, fail }: Notify) {
         {field('referralRewardCoins', "Do'st taklif qilish mukofoti (tanga)")}
       </div>
       <button className="btn primary" onClick={saveEco}>Saqlash</button>
+      <h3>O'yin vaqtlari (soniya)</h3>
+      <p className="fine">Guruh o'yinlarida bitta savolga javob berish vaqti. Ruxsat: 2–120 soniya.</p>
+      <div className="form-grid">
+        {Object.entries(tm.answerSec).map(([slug, v]) => (
+          <label key={slug} className="field">{getGame(slug) ? `${getGame(slug)!.emoji} ${getGame(slug)!.title}` : slug}
+            <input type="number" min={2} max={120} value={v} onChange={(e) => setTm({ ...tm, answerSec: { ...tm.answerSec, [slug]: sec(e.target.value) } })} /></label>
+        ))}
+        <label className="field">Savollar orasidagi tanaffus
+          <input type="number" min={1} max={30} value={tm.pauseSec} onChange={(e) => setTm({ ...tm, pauseSec: sec(e.target.value) })} /></label>
+        <label className="field">Viktorina mavzusiga ovoz berish
+          <input type="number" min={3} max={60} value={tm.voteSec} onChange={(e) => setTm({ ...tm, voteSec: sec(e.target.value) })} /></label>
+      </div>
+      <div className="inline">
+        <button className="btn primary" onClick={saveTiming}>Vaqtlarni saqlash</button>
+        <button className="btn ghost small" onClick={() => setTm({ ...tm, answerSec: Object.fromEntries(Object.keys(tm.answerSec).map((k) => [k, tm.answerSec.quiz ?? 3])) })}>Hammasiga viktorina vaqtini qo'yish</button>
+      </div>
+
       <h3>Majburiy obuna</h3>
       <ul className="list">
         {SUB_LABELS.map(([k, l]) => (
@@ -190,6 +214,89 @@ function SettingsTab({ say, fail }: Notify) {
         ))}
       </ul>
       <p className="fine">Kanallar bot orqali qo'shiladi: botga shaxsiy chatda /admin deb yozing.</p>
+    </>
+  );
+}
+
+type AdminTournament = Tournament & { starsCollected: number };
+const localInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+
+/** Turnir yaratish va boshqarish: o'yin, vaqt, Stars narxi, sovrinlar */
+function TournamentsTab({ say, fail }: Notify) {
+  const [list, setList] = useState<AdminTournament[]>([]);
+  const [games, setGames] = useState<string[]>([]);
+  const [form, setForm] = useState(() => ({
+    title: '', gameSlug: 'quiz', startsAt: localInput(new Date(Date.now() + 10 * 60_000)), endsAt: localInput(new Date(Date.now() + 24 * 3600_000)),
+    entryFeeStars: 0, prizes: [{ place: 1, coins: 1000, premiumDays: 7 }, { place: 2, coins: 500, premiumDays: 0 }, { place: 3, coins: 250, premiumDays: 0 }] as Prize[],
+  }));
+  const load = useCallback(() => api<{ games: string[]; tournaments: AdminTournament[] }>('/api/admin/tournaments')
+    .then((r) => { setGames(r.games); setList(r.tournaments); }).catch(fail), [fail]);
+  useEffect(() => { void load(); }, [load]);
+
+  const create = async () => {
+    try {
+      await api('/api/admin/tournaments', { method: 'POST', body: {
+        title: form.title.trim(), gameSlug: form.gameSlug, entryFeeStars: form.entryFeeStars,
+        startsAt: new Date(form.startsAt).toISOString(), endsAt: new Date(form.endsAt).toISOString(),
+        prizes: form.prizes.filter((p) => p.coins || p.premiumDays).map((p) => ({ place: p.place, coins: p.coins || undefined, premiumDays: p.premiumDays || undefined })),
+      } });
+      say('Turnir yaratildi'); setForm({ ...form, title: '' }); void load();
+    } catch (e) { fail(e); }
+  };
+  const act = async (t: AdminTournament, action: 'finish' | 'cancel') => {
+    const q = action === 'finish' ? `«${t.title}» hozir yakunlansinmi? Sovrinlar darhol beriladi.` : `«${t.title}» bekor qilinsinmi?${t.starsCollected ? ` ${t.starsCollected} ⭐ qatnashchilarga qaytariladi.` : ''}`;
+    if (!window.confirm(q)) return;
+    try {
+      const r = await api<{ refunded?: number }>(`/api/admin/tournaments/${t.id}/${action}`, { method: 'POST' });
+      say(action === 'finish' ? 'Turnir yakunlandi, sovrinlar berildi' : `Bekor qilindi${r.refunded ? `, ${r.refunded} ta to'lov qaytarildi` : ''}`);
+      void load();
+    } catch (e) { fail(e); }
+  };
+  const setPrize = (i: number, patch: Partial<Prize>) => setForm({ ...form, prizes: form.prizes.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
+  const n = (v: string) => Math.max(0, Math.round(Number(v) || 0));
+
+  return (
+    <>
+      <h3>Yangi turnir</h3>
+      <div className="form-grid">
+        <label className="field" style={{ gridColumn: '1 / -1' }}>Nomi<input value={form.title} maxLength={60} placeholder="Masalan: Bayroq kubogi" onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
+        <label className="field">O'yin
+          <select value={form.gameSlug} onChange={(e) => setForm({ ...form, gameSlug: e.target.value })}>
+            {games.map((g) => <option key={g} value={g}>{getGame(g) ? `${getGame(g)!.emoji} ${getGame(g)!.title}` : g}</option>)}
+          </select></label>
+        <label className="field">Kirish narxi (⭐ Stars, 0 = bepul)<input type="number" min={0} value={form.entryFeeStars} onChange={(e) => setForm({ ...form, entryFeeStars: n(e.target.value) })} /></label>
+        <label className="field">Boshlanishi<input type="datetime-local" value={form.startsAt} onChange={(e) => setForm({ ...form, startsAt: e.target.value })} /></label>
+        <label className="field">Tugashi<input type="datetime-local" value={form.endsAt} onChange={(e) => setForm({ ...form, endsAt: e.target.value })} /></label>
+      </div>
+      <p className="fine">Sovrinlar (ichki): tanga va Premium kunlar. Bo'sh qatorlar hisobga olinmaydi.</p>
+      {form.prizes.map((p, i) => (
+        <div key={p.place} className="inline prize-row">
+          <b>{['🥇', '🥈', '🥉'][i] ?? `${p.place}.`}</b>
+          <label className="field">Tanga<input type="number" min={0} value={p.coins ?? 0} onChange={(e) => setPrize(i, { coins: n(e.target.value) })} /></label>
+          <label className="field">Premium kun<input type="number" min={0} max={365} value={p.premiumDays ?? 0} onChange={(e) => setPrize(i, { premiumDays: n(e.target.value) })} /></label>
+        </div>
+      ))}
+      <button className="btn primary" disabled={form.title.trim().length < 3} onClick={create}>Turnirni yaratish</button>
+
+      <h3>Turnirlar</h3>
+      <ul className="list">
+        {list.map((t) => (
+          <li key={t.id} className="row" style={{ flexWrap: 'wrap' }}>
+            <div className="grow">
+              <div className="gtitle">{t.emoji} {t.title} <span className="tag">{PHASE[t.phase]}</span></div>
+              <div className="muted">{t.gameTitle} · {t.players} qatnashchi · {t.entryFeeStars ? `${t.entryFeeStars} ⭐ (yig'ildi: ${t.starsCollected} ⭐)` : 'bepul'}</div>
+              <div className="fine">{new Date(t.startsAt).toLocaleString('uz')} – {new Date(t.endsAt).toLocaleString('uz')}{t.prizes[0] ? ` · 🥇 ${prizeText(t.prizes[0])}` : ''}</div>
+            </div>
+            {(t.phase === 'upcoming' || t.phase === 'running' || t.phase === 'ended') && (
+              <div className="inline">
+                {t.phase !== 'upcoming' && <button className="btn small primary" onClick={() => act(t, 'finish')}>Yakunlash</button>}
+                <button className="btn small ghost" onClick={() => act(t, 'cancel')}>Bekor qilish</button>
+              </div>
+            )}
+          </li>
+        ))}
+        {!list.length && <li className="row muted">Hali turnir yo'q</li>}
+      </ul>
     </>
   );
 }

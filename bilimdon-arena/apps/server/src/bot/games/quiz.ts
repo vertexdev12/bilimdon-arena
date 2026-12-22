@@ -9,10 +9,10 @@ const LEVEL = { 1: '🟢', 2: '🟡', 3: '🔴' } as const;
 
 export const quizGame: ChatGame = {
   slug: 'quiz',
-  build({ chatId, arg }) {
+  build({ chatId, arg, rnd }) {
     const filter = parseQuizArg(arg);
-    const qs = pickQuizQuestions(10, { ...filter, exclude: recent.get(chatId) });
-    recent.add(chatId, qs.map((q) => q.id));
+    const qs = pickQuizQuestions(10, { ...filter, exclude: rnd ? undefined : recent.get(chatId) }, rnd);
+    if (!rnd) recent.add(chatId, qs.map((q) => q.id));
     const mode = filter.difficulty ? DIFFICULTY_NAMES[filter.difficulty] : filter.category ? QUIZ_CATEGORIES[filter.category] : "Aralash (osondan qiyinga)";
     return {
       ...meta('quiz'),
@@ -21,7 +21,7 @@ export const quizGame: ChatGame = {
       rounds: qs.map((q) => ({
         kind: 'choice' as const,
         prompt: `${LEVEL[q.difficulty]} <i>${esc(QUIZ_CATEGORIES[q.category])} · ${DIFFICULTY_NAMES[q.difficulty]}</i>\n\n<b>${esc(q.text)}</b>`,
-        ...toChoice(q.answer, q.wrong),
+        ...toChoice(q.answer, q.wrong, rnd),
       })),
     };
   },

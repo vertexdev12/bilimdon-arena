@@ -5,11 +5,11 @@ import { meta, ROUND_MS } from './meta';
 
 export const proverbsGame: ChatGame = {
   slug: 'maqol',
-  build() {
+  build({ rnd }) {
     return {
       ...meta('maqol'),
       roundMs: ROUND_MS,
-      rounds: proverbQuestions(10).map((q) => ({
+      rounds: proverbQuestions(10, rnd).map((q) => ({
         kind: 'choice' as const,
         prompt: `Maqolni davom ettiring:\n\n<b>${esc(q.proverb.start)} …</b>`,
         options: q.options,

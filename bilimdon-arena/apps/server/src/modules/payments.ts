@@ -12,6 +12,7 @@ import { db, schema } from '../db/client';
 import { changeCoins } from './coins';
 import { addPremiumDays } from './users';
 import { getSetting } from './settings';
+import { TOURNAMENT_SKU, fulfillTournamentPurchase, tournamentProduct, tournamentSku, validateTournamentPurchase } from './tournaments';
 
 export interface StarsProduct {
   sku: string;
@@ -56,6 +57,15 @@ export async function createStarsInvoiceLink(api: Api, buyerId: number, sku: str
   );
 }
 
+/** Turnirga kirish chiptasi (narxni admin belgilaydi) */
+export async function createTournamentInvoiceLink(api: Api, buyerId: number, tournamentId: number) {
+  const p = await tournamentProduct(tournamentSku(tournamentId));
+  if (!p) throw new Error('Turnir topilmadi yoki bepul');
+  const err = await validateTournamentPurchase(tournamentSku(tournamentId), buyerId, p.stars);
+  if (err) throw new Error(err);
+  return api.createInvoiceLink(p.title, p.description, makePayload(tournamentSku(tournamentId), buyerId), '', 'XTR', [{ label: p.title, amount: p.stars }]);
+}
+
 export async function sendStarsInvoice(api: Api, chatId: number, buyerId: number, sku: string) {
   const product = (await getStarsProducts()).find((p) => p.sku === sku);
   if (!product) throw new Error('Mahsulot topilmadi');
@@ -67,6 +77,7 @@ export async function validatePreCheckout(payload: string, totalAmount: number, 
   if (currency !== 'XTR') return 'Faqat Telegram Stars qabul qilinadi';
   const { sku, buyerId } = parsePayload(payload);
   if (buyerId !== fromId) return 'To\'lovchi mos emas';
+  if (TOURNAMENT_SKU.test(sku)) return validateTournamentPurchase(sku, fromId, totalAmount);
   const product = (await getStarsProducts()).find((p) => p.sku === sku);
   if (!product) return 'Mahsulot endi mavjud emas';
   if (product.stars !== totalAmount) return 'Narx o\'zgargan, qaytadan urinib ko\'ring';
@@ -76,6 +87,14 @@ export async function validatePreCheckout(payload: string, totalAmount: number, 
 /** successful_payment: mahsulotni BERISH. Takroriy update kelsa ham ikki marta berilmaydi. */
 export async function fulfillPayment(fromId: number, sp: SuccessfulPayment) {
   const { sku, buyerId, giftToId } = parsePayload(sp.invoice_payload);
+  if (TOURNAMENT_SKU.test(sku)) {
+    const inserted = await db.insert(schema.payments).values({
+      userId: fromId, telegramChargeId: sp.telegram_payment_charge_id, payload: sp.invoice_payload, product: sku, stars: sp.total_amount,
+    }).onConflictDoNothing().returning();
+    if (!inserted.length) return { duplicate: true, product: undefined };
+    const t = await fulfillTournamentPurchase(sku, buyerId, sp.telegram_payment_charge_id);
+    return { duplicate: false, product: t ? { sku, title: t.title, description: t.description, stars: t.stars } : undefined, target: buyerId, tournamentId: t?.t.id };
+  }
   const product = (await getStarsProducts()).find((p) => p.sku === sku);
   const inserted = await db.insert(schema.payments).values({
     userId: fromId, telegramChargeId: sp.telegram_payment_charge_id, payload: sp.invoice_payload, product: sku,

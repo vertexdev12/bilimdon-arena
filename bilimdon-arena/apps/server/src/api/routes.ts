@@ -15,7 +15,8 @@ import { top, weekKey, myGroups, globalRank } from '../modules/leaderboard';
 import { getDaily, guessDaily } from '../modules/daily';
 import { changeCoins } from '../modules/coins';
 import { referralStats } from '../modules/referral';
-import { createStarsInvoiceLink, getStarsProducts } from '../modules/payments';
+import { createStarsInvoiceLink, createTournamentInvoiceLink, getStarsProducts } from '../modules/payments';
+import { getTournament, joinFree, listForUser, publicView, standings } from '../modules/tournaments';
 import { tgApi } from '../modules/telegramApi';
 import { rooms } from '../realtime/rooms';
 
@@ -174,8 +175,31 @@ export async function registerRoutes(app: FastifyInstance) {
 
   // ───────── Turnirlar ─────────
   app.get('/api/tournaments', async (req) => {
-    await requireAuth(req);
-    return db.select().from(schema.tournaments).where(sql`${schema.tournaments.endsAt} > now()`).orderBy(asc(schema.tournaments.startsAt)).limit(20);
+    const { user } = await requireAuth(req);
+    return { tournaments: await listForUser(user.id) };
+  });
+  app.get('/api/tournaments/:id', async (req) => {
+    const { user } = await requireAuth(req);
+    const id = z.coerce.number().int().parse((req.params as { id: string }).id);
+    const t = await getTournament(id);
+    if (!t) throw bad('Turnir topilmadi', 404);
+    const rows = await standings(id, 100);
+    const me = rows.find((r) => r.userId === user.id);
+    return {
+      tournament: publicView(t, { players: rows.length, me: me ? { joined: true, played: me.played, score: me.score, place: me.place } : { joined: false, played: false, score: 0, place: null } }),
+      standings: rows.map(({ rank, userId, name, score, timeMs }) => ({ rank, id: userId, name, score, timeMs })),
+      playLink: `https://t.me/${env.BOT_USERNAME}?start=t_${id}`,
+    };
+  });
+  /** Qo'shilish: bepul — darhol; pullik — Stars invoice havolasi (Mini App: WebApp.openInvoice) */
+  app.post('/api/tournaments/:id/join', async (req) => {
+    const { user } = await requireAuth(req);
+    const id = z.coerce.number().int().parse((req.params as { id: string }).id);
+    const t = await getTournament(id);
+    if (!t) throw bad('Turnir topilmadi', 404);
+    if (t.entryFeeStars > 0) return { invoiceLink: await createTournamentInvoiceLink(tgApi, user.id, id) };
+    await joinFree(id, user.id);
+    return { joined: true };
   });
 
   // ───────── UGC (shaxsiy testlar) ─────────

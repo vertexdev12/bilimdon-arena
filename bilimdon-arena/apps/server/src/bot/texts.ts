@@ -25,6 +25,7 @@ export const BOT_COMMANDS = [
   { command: 'shaxmat', description: 'Shaxmat dueli (Mini App)' },
   { command: 'xo', description: 'X-O dueli (Mini App)' },
   { command: 'bolta', description: 'Bolta — arkada o\'yini' },
+  { command: 'turnir', description: 'Turnirlar' },
   { command: 'reyting', description: 'Guruh / umumiy reyting' },
   { command: 'liga', description: 'Guruhlar ligasi' },
   { command: 'kunlik', description: "Kunlik so'z" },

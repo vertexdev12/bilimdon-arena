@@ -1,3 +1,4 @@
+import { TournamentList } from './Tournaments';
 import { useEffect, useState } from 'react';
 import { getGame } from '@bilimdon/shared';
 import { api, type Me, type Quest, type LbRow } from '../lib/api';
@@ -41,6 +42,8 @@ export function Home({ me, open, goTab }: { me: Me; open: (o: Overlay) => void; 
         </div>
         <div className="daily-tiles" aria-hidden>{['B', 'I', 'L', 'I', 'M'].map((l, i) => <span key={i} className={i === 1 ? 'c' : i === 3 ? 'p' : ''}>{l}</span>)}</div>
       </button>
+
+      <TournamentList open={open} />
 
       <button className="home-arcade" onClick={() => open({ kind: 'bolta' })}>
         <span className="emoji" aria-hidden>🪓</span>

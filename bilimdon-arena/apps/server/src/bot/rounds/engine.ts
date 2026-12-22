@@ -171,7 +171,7 @@ export class RoundEngine {
       }
       await this.opts.transport.send(g.chatId, { html: revealTextHtml(g.spec, g.index, w ? { name: g.players.get(w.userId)!.name, ms: w.ms } : null) }).catch(() => {});
     }
-    this.schedule(g, this.pauseMs, () => this.nextRound(g));
+    this.schedule(g, g.spec.pauseMs ?? this.pauseMs, () => this.nextRound(g));
   }
 
   private async finish(g: ActiveGame) {

@@ -6,24 +6,28 @@ import { useSession } from '../lib/useSession';
 import { haptic, openLink } from '../lib/telegram';
 import { XoBoard } from './XoBoard';
 import { ChessBoard } from './ChessBoard';
+import { GameOver, type Outcome } from './GameOver';
+
+/** O'yin tugagach: o'yinlar sahifasiga qaytish va shu o'yindan yangisini boshlash */
+export interface EndActions { onGames: () => void; onNew: () => void }
 
 const BOT = (import.meta.env.VITE_BOT_USERNAME as string) || 'BilimdonArenaBot';
 const fmt = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
 /** Duel: demo'da bot bilan, aks holda server sessiyasi yaratiladi va do'stga havola yuboriladi. */
-export function Duel({ gameSlug }: { gameSlug: string }) {
+export function Duel({ gameSlug, onGames, onNew }: { gameSlug: string } & EndActions) {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => {
     if (isDemo) return;
     api<{ id: string }>('/api/sessions', { method: 'POST', body: { gameSlug } }).then((r) => setSessionId(r.id)).catch((e) => setErr(e.message));
   }, [gameSlug]);
-  if (isDemo) return gameSlug === 'xo' ? <XoVsBot /> : <ChessVsBot />;
+  if (isDemo) return gameSlug === 'xo' ? <XoVsBot /> : <ChessVsBot onGames={onGames} />;
   if (err) return <p className="error">{err}</p>;
-  return sessionId ? <OnlineGame sessionId={sessionId} gameSlug={gameSlug} /> : <p className="muted">Sessiya yaratilmoqda…</p>;
+  return sessionId ? <OnlineGame sessionId={sessionId} gameSlug={gameSlug} onGames={onGames} onNew={onNew} /> : <p className="muted">Sessiya yaratilmoqda…</p>;
 }
 
-export function OnlineGame({ sessionId, gameSlug, spectate = false }: { sessionId: string; gameSlug: string; spectate?: boolean }) {
+export function OnlineGame({ sessionId, gameSlug, spectate = false, onGames, onNew }: { sessionId: string; gameSlug: string; spectate?: boolean } & EndActions) {
   const { snap, error, me, send } = useSession(sessionId, spectate);
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 500); return () => clearInterval(t); }, []);
@@ -49,9 +53,19 @@ export function OnlineGame({ sessionId, gameSlug, spectate = false }: { sessionI
     clocks = [...st.clocksMs];
     if (snap.status === 'active') clocks[turnSeat] -= Date.now() - snap.serverTime;
     board = <ChessBoard fen={st.fen} flipped={mySeat === 1} lastMove={st.lastMove} canMove={isPlayer && snap.status === 'active' && mySeat === turnSeat}
-      onMove={(from, to) => { haptic.tap(); send({ t: 'move', sessionId, move: { from, to, promotion: 'q' } }); }} />;
+      onMove={(from, to, promotion) => { haptic.tap(); send({ t: 'move', sessionId, move: { from, to, promotion } }); }} />;
   }
   const drawOffer = (snap.state as ChessPublicState | null)?.drawOfferBy;
+  let outcome: Outcome | null = null;
+  let detail = '';
+  if (snap.status === 'finished' && snap.result) {
+    const w = snap.result.winnerUserId;
+    outcome = !isPlayer ? 'watch' : w == null ? 'draw' : w === me ? 'win' : 'lose';
+    if (gameSlug === 'shaxmat' && snap.state && snap.result.reason === 'normal') {
+      const c = new Chess((snap.state as ChessPublicState).fen);
+      detail = c.isCheckmate() ? 'Mat' : c.isStalemate() ? 'Pat' : c.isDraw() ? 'Durang holati' : '';
+    }
+  }
 
   return (
     <div className="game-screen">
@@ -70,6 +84,7 @@ export function OnlineGame({ sessionId, gameSlug, spectate = false }: { sessionI
         {snap.status === 'finished' && (winnerName ? `G'olib: ${winnerName}` : 'Durang')}
       </p>
       {error && <p className="error" role="alert">{error}</p>}
+      {outcome && <GameOver outcome={outcome} detail={detail} reason={snap.result?.reason} winnerName={winnerName} onGames={onGames} onNew={onNew} />}
       <div className="actions">
         {snap.status === 'waiting' && <button className="btn primary" onClick={() => openLink(`https://t.me/share/url?url=${encodeURIComponent(share)}&text=${encodeURIComponent(`${getGame(gameSlug)?.title} o'ynaymizmi?`)}`)}>Do'stni chaqirish</button>}
         {snap.status === 'active' && isPlayer && <>
@@ -102,14 +117,15 @@ function XoVsBot() {
   );
 }
 
-function ChessVsBot() {
+function ChessVsBot({ onGames }: { onGames: () => void }) {
   const [fen, setFen] = useState(new Chess().fen());
   const [last, setLast] = useState<{ from: string; to: string }>();
   const c = new Chess(fen);
   const over = c.isGameOver();
-  const move = (from: string, to: string) => {
+  const reset = () => { setFen(new Chess().fen()); setLast(undefined); };
+  const move = (from: string, to: string, promotion?: 'q' | 'r' | 'b' | 'n') => {
     const g = new Chess(fen);
-    try { g.move({ from, to, promotion: 'q' }); } catch { return haptic.error(); }
+    try { g.move({ from, to, promotion: promotion ?? 'q' }); } catch { return haptic.error(); }
     haptic.tap();
     setFen(g.fen()); setLast({ from, to });
     if (g.isGameOver()) return;
@@ -124,7 +140,7 @@ function ChessVsBot() {
       <p className="fine">Demo: oddiy bot bilan. Onlayn shaxmat (taymer, durang, taslim) backend orqali.</p>
       <ChessBoard fen={fen} flipped={false} canMove={!over && c.turn() === 'w'} lastMove={last} onMove={move} />
       <p className="status">{over ? (c.isCheckmate() ? (c.turn() === 'b' ? 'Mat! Siz yutdingiz' : 'Mat. Bot yutdi') : 'Durang') : c.turn() === 'w' ? 'Sizning navbatingiz' : 'Bot o\'ylamoqda'}</p>
-      {over && <div className="actions"><button className="btn primary" onClick={() => { setFen(new Chess().fen()); setLast(undefined); }}>Yana o'ynash</button></div>}
+      {over && <GameOver outcome={c.isCheckmate() ? (c.turn() === 'b' ? 'win' : 'lose') : 'draw'} detail={c.isCheckmate() ? 'Mat' : c.isStalemate() ? 'Pat' : ''} onGames={onGames} onNew={reset} />}
     </div>
   );
 }

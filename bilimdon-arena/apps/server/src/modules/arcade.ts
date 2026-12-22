@@ -6,6 +6,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { boltaReplay, type BoltaTap } from '@bilimdon/shared';
 import { rewardPlayer } from './gameResults';
 import { submitBest } from './leaderboard';
+import { recordArcadeScore } from './tournaments';
 
 interface Run { userId: number; seed: number; startedAt: number }
 const RUN_TTL_MS = 30 * 60_000;
@@ -41,6 +42,7 @@ export async function finishBoltaRun(userId: number, runId: string, taps: BoltaT
   if (lastTap > now - run.startedAt + 2_000) throw new ArcadeError("Natija tekshiruvdan o'tmadi");
 
   const { best, isRecord } = await submitBest(userId, 'bolta', res.score);
+  await recordArcadeScore('bolta', userId, res.score); // qatnashayotgan Bolta turnirlari
   const points = boltaPoints(res.score);
   const coins = points > 0
     ? await rewardPlayer({ userId, points, gameSlug: 'bolta', reason: res.chops >= 10 ? 'normal' : 'abandoned', durationSec: Math.round(res.durationMs / 1000), refId: `bolta:${runId}` })

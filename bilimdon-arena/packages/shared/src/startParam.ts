@@ -12,6 +12,7 @@ export type StartParam =
   | { kind: 'quiz'; code: string }
   | { kind: 'daily' }
   | { kind: 'game'; slug: string }
+  | { kind: 'tournament'; id: number }
   | { kind: 'none' };
 
 const SAFE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -28,6 +29,8 @@ export function encodeStartParam(p: StartParam): string {
       return 'd';
     case 'game':
       return `g_${p.slug}`;
+    case 'tournament':
+      return `t_${p.id}`;
     default:
       return '';
   }
@@ -43,6 +46,7 @@ export function parseStartParam(raw: string | null | undefined): StartParam {
   if (prefix === 'q') return { kind: 'quiz', code: value };
   if (prefix === 'g' && /^[a-z0-9_]{1,32}$/.test(value)) return { kind: 'game', slug: value };
   if (prefix === 'r' && /^\d{1,15}$/.test(value)) return { kind: 'referral', referrerId: Number(value) };
+  if (prefix === 't' && /^\d{1,9}$/.test(value)) return { kind: 'tournament', id: Number(value) };
   return { kind: 'none' };
 }
 

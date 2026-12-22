@@ -22,6 +22,7 @@ async function load() {
     sessions: await import('./modules/sessions'),
     rooms: await import('./realtime/rooms'),
     lb: await import('./modules/leaderboard'),
+    tour: await import('./modules/tournaments'),
   };
 }
 
@@ -110,5 +111,58 @@ describe('integratsiya', () => {
     expect(top[0]?.id).toBe(503);
     expect((await m.lb.globalRank(503))?.rank).toBe(1);
     expect(await m.lb.globalRank(999_999)).toBeNull();
+  });
+
+  it('turnir: Stars bilan kirish, bitta urinish, jadval, sovrinlar; bekor qilish', async () => {
+    const { tour, payments, users } = m;
+    for (const id of [701, 702, 703, 704]) await users.upsertUser({ id, first_name: `T${id}` });
+    const now = Date.now();
+    await expect(tour.createTournament({ title: 'Shaxmat', gameSlug: 'shaxmat', startsAt: new Date(now), endsAt: new Date(now + 1e6), entryFeeStars: 0, prizes: [] })).rejects.toThrow(/turnir/);
+    const t = await tour.createTournament({
+      title: 'Bayroq kubogi', gameSlug: 'bayroq', startsAt: new Date(now - 1000), endsAt: new Date(now + 3600_000), entryFeeStars: 25,
+      prizes: [{ place: 1, coins: 500, premiumDays: 7 }, { place: 2, coins: 200 }],
+    });
+    // pullik: bepul qo'shilib bo'lmaydi, to'lov orqali
+    await expect(tour.joinFree(t.id, 701)).rejects.toThrow(/25/);
+    const sku = tour.tournamentSku(t.id);
+    expect(await payments.validatePreCheckout(`${sku}:701`, 20, 'XTR', 701)).toMatch(/Narx/);
+    expect(await payments.validatePreCheckout(`${sku}:701`, 25, 'XTR', 701)).toBeNull();
+    for (const [uid, i] of [[701, 1], [702, 2], [703, 3]] as const) {
+      const r = await payments.fulfillPayment(uid, { telegram_payment_charge_id: `ch_t_${i}`, invoice_payload: `${sku}:${uid}`, total_amount: 25, currency: 'XTR' } as never);
+      expect(r.duplicate).toBe(false);
+    }
+    expect((await payments.fulfillPayment(701, { telegram_payment_charge_id: 'ch_t_1', invoice_payload: `${sku}:701`, total_amount: 25, currency: 'XTR' } as never)).duplicate).toBe(true);
+    expect(await payments.validatePreCheckout(`${sku}:701`, 25, 'XTR', 701)).toMatch(/allaqachon/);
+
+    // bitta urinish; qo'shilmagan o'ynay olmaydi
+    await tour.startAttempt(t.id, 701);
+    await expect(tour.startAttempt(t.id, 701)).rejects.toThrow(/o'ynab bo'ldingiz/);
+    await expect(tour.startAttempt(t.id, 704)).rejects.toThrow(/qo'shiling/);
+    await tour.startAttempt(t.id, 702);
+    await tour.startAttempt(t.id, 703);
+    await tour.recordQuizResult(t.id, 701, 8, 9000);
+    await tour.recordQuizResult(t.id, 702, 8, 7000); // teng ochko, tezroq
+    await tour.recordQuizResult(t.id, 703, 5, 4000);
+    expect((await tour.standings(t.id)).map((r) => r.userId)).toEqual([702, 701, 703]);
+
+    const before = (await users.getUser(702))!.coins;
+    const fin = await tour.finishTournament(t.id);
+    expect(fin?.winners.map((w) => w.userId)).toEqual([702, 701, 703]);
+    expect((await users.getUser(702))!.coins).toBe(before + 500);
+    expect(users.hasAppPremium((await users.getUser(702))!)).toBe(true);
+    expect(await tour.finishTournament(t.id)).toBeNull(); // ikkinchi marta sovrin berilmaydi
+    expect((await users.getUser(702))!.coins).toBe(before + 500);
+    await expect(tour.startAttempt(t.id, 703)).rejects.toThrow(/tugagan/);
+
+    // bepul Bolta turniri: eng yaxshi natija; bekor qilish
+    const b = await tour.createTournament({ title: 'Bolta haftaligi', gameSlug: 'bolta', startsAt: new Date(now - 1000), endsAt: new Date(now + 3600_000), entryFeeStars: 0, prizes: [] });
+    await tour.joinFree(b.id, 704);
+    await tour.recordArcadeScore('bolta', 704, 40);
+    await tour.recordArcadeScore('bolta', 704, 25);
+    await tour.recordArcadeScore('bolta', 703, 99); // qo'shilmagan — yozilmaydi
+    expect((await tour.standings(b.id)).map((r) => [r.userId, r.score])).toEqual([[704, 40]]);
+    expect((await tour.listForUser(704)).find((x) => x.id === b.id)?.me).toMatchObject({ joined: true, score: 40 });
+    expect(await tour.cancelTournament(b.id)).toEqual({ refunded: 0, paid: 0 });
+    await expect(tour.joinFree(b.id, 703)).rejects.toThrow(/bekor/);
   });
 });
