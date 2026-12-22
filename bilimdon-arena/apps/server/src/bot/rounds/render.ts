@@ -15,7 +15,7 @@ export function headerHtml(spec: GameSpec, index: number) {
 
 export function introHtml(spec: GameSpec) {
   return `${spec.emoji} <b>${esc(spec.title)}</b> boshlanmoqda!\n\n` +
-    `📋 ${spec.rounds.length} ta savol, har biriga ${Math.round(spec.roundMs / 1000)} soniya.\n` +
+    `📋 ${spec.rounds.length} ta savol, har biriga ${Math.round(spec.roundMs / 1000)} soniya — tez bo'ling!\n` +
     (spec.intro ? `${spec.intro}\n` : '') +
     `🏆 Ko'p topgan yutadi, teng bo'lsa — tezroq javob bergan.\nNatijalar har savol vaqti tugaganda ko'rinadi.`;
 }

@@ -88,4 +88,27 @@ describe('integratsiya', () => {
     const last = JSON.parse(sent.at(-1)!);
     expect(last.session.result.winnerUserId).toBe(10);
   });
+
+  it('guruh: bitta duel guruhni band qiladi, /stop bo\'shatadi; guruh va umumiy reyting', async () => {
+    const { db } = m.db;
+    await db.insert(m.db.schema.groups).values({ id: -500, title: 'Test guruh' }).onConflictDoNothing();
+    for (const id of [501, 502, 503]) await m.users.upsertUser({ id, first_name: `G${id}` });
+    expect(await m.sessions.openSessionForChat(-500)).toBeNull();
+    await m.sessions.createSession({ gameSlug: 'xo', creatorId: 501, chatId: -500 });
+    expect((await m.sessions.openSessionForChat(-500))?.status).toBe('waiting');
+    expect(await m.sessions.openSessionForChat(-501)).toBeNull(); // boshqa guruh band emas
+    expect(await m.sessions.cancelWaitingForChat(-500)).toBe(1);
+    expect(await m.sessions.openSessionForChat(-500)).toBeNull();
+
+    await m.lb.addPoints({ userId: 501, points: 40, gameSlug: 'quiz', groupId: -500 });
+    await m.lb.addPoints({ userId: 502, points: 70, gameSlug: 'bayroq', groupId: -500 });
+    await m.lb.addPoints({ userId: 501, points: 45, gameSlug: 'matematika', groupId: -500 });
+    await m.lb.addPoints({ userId: 503, points: 500, gameSlug: 'quiz', groupId: null }); // boshqa joyda
+    const g = await m.lb.groupAllTime(-500);
+    expect(g.map((r) => [r.id, r.score, r.games])).toEqual([[501, 85, 2], [502, 70, 1]]);
+    const top = await m.lb.top({ scope: 'global' });
+    expect(top[0]?.id).toBe(503);
+    expect((await m.lb.globalRank(503))?.rank).toBe(1);
+    expect(await m.lb.globalRank(999_999)).toBeNull();
+  });
 });

@@ -1,5 +1,8 @@
 import { getGame } from '@bilimdon/shared';
 
+/** Barcha guruh o'yinlarida bitta savolga javob berish vaqti (ms). Bitta joyda o'zgartiriladi. */
+export const ROUND_MS = 3_000;
+
 /** Registry'dagi nom va emoji */
 export const meta = (slug: string) => {
   const g = getGame(slug);

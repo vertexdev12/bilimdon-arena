@@ -93,8 +93,8 @@ export class RoundEngine {
     if (r?.kind !== 'choice' || !(option >= 0 && option < r.options.length)) return '';
     const prev = g.answers.get(user.id);
     if (prev) return `Siz allaqachon javob berdingiz: ${r.options[prev.option]}`;
-    const ms = this.now() - g.roundStartedAt;
-    if (ms > roundMs(g.spec, r)) return '⌛ Vaqt tugadi';
+    // Vaqt chegarasini taymer belgilaydi (raund yopilguncha kelgan javob qabul qilinadi) — Telegram kechikishi jazolanmaydi
+    const ms = Math.min(this.now() - g.roundStartedAt, roundMs(g.spec, r));
     g.answers.set(user.id, { option, ms });
     this.ensurePlayer(g, user);
     return `Javobingiz: ${r.options[option]} ✔️ Natija vaqt tugaganda`;
@@ -107,8 +107,7 @@ export class RoundEngine {
     if (!g || r?.kind !== 'text' || !g.roundOpen || g.textWinner) return false;
     const guess = normalizeUz(text);
     if (!r.answers.some((a) => normalizeUz(a) === guess)) return false;
-    const ms = this.now() - g.roundStartedAt;
-    if (ms > roundMs(g.spec, r)) return false;
+    const ms = Math.min(this.now() - g.roundStartedAt, roundMs(g.spec, r));
     g.textWinner = { userId: user.id, ms };
     this.ensurePlayer(g, user);
     if (g.timer) clearTimeout(g.timer);

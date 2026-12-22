@@ -11,7 +11,7 @@ import { registerArcadeRoutes } from './arcade';
 import { checkSubscription } from '../modules/subscription';
 import { hasAppPremium } from '../modules/users';
 import { createSession, getSession, liveSessions } from '../modules/sessions';
-import { top, weekKey } from '../modules/leaderboard';
+import { top, weekKey, myGroups, globalRank } from '../modules/leaderboard';
 import { getDaily, guessDaily } from '../modules/daily';
 import { changeCoins } from '../modules/coins';
 import { referralStats } from '../modules/referral';
@@ -102,6 +102,12 @@ export async function registerRoutes(app: FastifyInstance) {
       game: z.string().optional(), groupId: z.coerce.number().optional(),
     }).parse(req.query);
     return { period: ['global', 'game', 'game_best'].includes(q.scope) ? 'all' : weekKey(), rows: await top({ scope: q.scope, gameSlug: q.game, groupId: q.groupId }) };
+  });
+  /** Guruhlarim: o'zim o'ynagan guruhlar reytingi (barcha vaqt) + umumiy reytingdagi o'rnim */
+  app.get('/api/groups/mine', async (req) => {
+    const { user } = await requireAuth(req);
+    const [groups, me] = await Promise.all([myGroups(user.id), globalRank(user.id)]);
+    return { groups, globalRank: me };
   });
 
   // ───────── Kunlik so'z / vazifalar ─────────

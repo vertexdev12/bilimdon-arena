@@ -1,6 +1,6 @@
 import { flagQuestions } from '../../content/flags';
 import type { ChatGame } from './types';
-import { meta, RecentMemory } from './meta';
+import { meta, RecentMemory, ROUND_MS } from './meta';
 
 const recent = new RecentMemory(120);
 
@@ -11,7 +11,7 @@ export const flagsGame: ChatGame = {
     recent.add(chatId, qs.map((q) => q.country.code));
     return {
       ...meta('bayroq'),
-      roundMs: 15_000,
+      roundMs: ROUND_MS,
       intro: "🚩 Bayroqqa qarab davlatni toping. Variantlar ichida o'xshash bayroqlar bor — diqqat qiling!",
       rounds: qs.map((q) => ({
         kind: 'choice' as const,

@@ -44,10 +44,26 @@ export async function liveSessions(limit = 20) {
   return rows.map((r) => ({ id: r.id, gameSlug: r.gameSlug, status: r.status, chatId: r.chatId, createdAt: r.createdAt }));
 }
 
-export async function activeSessionsForChat(chatId: number) {
-  return db.select({ id: schema.gameSessions.id, gameSlug: schema.gameSessions.gameSlug, status: schema.gameSessions.status })
+/**
+ * Guruhdagi hali tugamagan duel (raqib kutilmoqda — 15 daqiqagacha, o'ynalmoqda — 2 soatgacha).
+ * Tashlab ketilgan sessiya guruhni abadiy band qilib qo'ymasligi uchun vaqt chegarasi bor.
+ */
+export async function openSessionForChat(chatId: number) {
+  const [row] = await db.select({ id: schema.gameSessions.id, gameSlug: schema.gameSessions.gameSlug, status: schema.gameSessions.status })
     .from(schema.gameSessions)
-    .where(and(eq(schema.gameSessions.chatId, chatId), inArray(schema.gameSessions.status, ['waiting', 'active'])));
+    .where(and(eq(schema.gameSessions.chatId, chatId), sql`(
+      (${schema.gameSessions.status} = 'waiting' and ${schema.gameSessions.createdAt} > now() - interval '15 minutes') or
+      (${schema.gameSessions.status} = 'active' and coalesce(${schema.gameSessions.startedAt}, ${schema.gameSessions.createdAt}) > now() - interval '2 hours'))`))
+    .limit(1);
+  return row ?? null;
+}
+
+/** /stop: guruhda raqib kutayotgan duellarni bekor qiladi */
+export async function cancelWaitingForChat(chatId: number) {
+  const rows = await db.update(schema.gameSessions).set({ status: 'cancelled' })
+    .where(and(eq(schema.gameSessions.chatId, chatId), eq(schema.gameSessions.status, 'waiting')))
+    .returning({ id: schema.gameSessions.id });
+  return rows.length;
 }
 
 /** Eski "waiting" sessiyalarni bekor qilish (cron/ticker) */

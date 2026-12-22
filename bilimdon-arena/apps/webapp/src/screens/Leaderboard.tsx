@@ -15,8 +15,8 @@ export function Board({ rows, unit = 'ball' }: { rows: LbRow[]; unit?: string })
 }
 
 const TABS = [
+  { id: 'global', label: 'Umumiy (barcha vaqt)', q: 'scope=global' },
   { id: 'weekly', label: 'Haftalik', q: 'scope=weekly' },
-  { id: 'global', label: 'Umumiy', q: 'scope=global' },
   { id: 'chess', label: 'Shaxmat', q: 'scope=game&game=shaxmat' },
   { id: 'quiz', label: 'Viktorina', q: 'scope=game&game=quiz' },
   { id: 'xo', label: 'X-O', q: 'scope=game&game=xo' },

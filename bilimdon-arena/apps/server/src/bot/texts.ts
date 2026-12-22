@@ -9,11 +9,11 @@ export const START_TEXT = (name: string) =>
 
 export const HELP_TEXT =
   `<b>Guruh o'yinlari</b> (10 raund, 4 variantli tugmalar)\n` +
-  `/quiz — 1000+ savolli viktorina\n   <i>/quiz oson · ortacha · qiyin · uzbekiston · tarix · geografiya · fan · biologiya · matematika · adabiyot · texnologiya · sport · umumiy</i>\n` +
-  `/bayroq — 195 davlat bayrog'i\n/matematika — 20 misol, har 10 soniyada, qiyinlashib boradi\n` +
+  `/quiz — 1000+ savolli viktorina: guruh mavzuga ovoz beradi\n   <i>yoki darhol: /quiz oson · ortacha · qiyin · uzbekiston · tarix · geografiya · fan · biologiya · matematika · adabiyot · texnologiya · sport · umumiy</i>\n` +
+  `/bayroq — 195 davlat bayrog'i\n/matematika — 20 misol, qiyinlashib boradi\n` +
   `/soz — aralash harflardan so'z (javobni chatga yozing)\n/maqol — maqolni davom ettiring\n/emoji — emoji topishmoqlar\n/mytest &lt;kod&gt; — o'zingiz tuzgan test\n\n` +
   `<b>Mini App</b>\n/shaxmat, /xo — guruhga chaqiruv: birinchi qo'shilgan raqib bo'ladi\n/bolta — arkada o'yini\n/kunlik — kunlik so'z\n\n` +
-  `<b>Reyting</b>: /reyting (guruh), /liga (guruhlar ligasi)\n/stop — o'yinni to'xtatish (guruh admini)`;
+  `⏱ Har savolga 3 soniya. Guruhda bir vaqtda bitta o'yin.\n<b>Reyting</b>: /reyting — guruhda: guruh reytingi; botda: umumiy reyting · /liga — guruhlar ligasi\n/stop — o'yinni to'xtatish (guruh admini)`;
 
 export const BOT_COMMANDS = [
   { command: 'quiz', description: 'Viktorina (1000+ savol)' },
@@ -25,7 +25,7 @@ export const BOT_COMMANDS = [
   { command: 'shaxmat', description: 'Shaxmat dueli (Mini App)' },
   { command: 'xo', description: 'X-O dueli (Mini App)' },
   { command: 'bolta', description: 'Bolta — arkada o\'yini' },
-  { command: 'reyting', description: 'Guruh reytingi' },
+  { command: 'reyting', description: 'Guruh / umumiy reyting' },
   { command: 'liga', description: 'Guruhlar ligasi' },
   { command: 'kunlik', description: "Kunlik so'z" },
   { command: 'help', description: 'Yordam' },

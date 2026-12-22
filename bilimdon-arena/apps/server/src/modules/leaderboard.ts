@@ -59,6 +59,43 @@ export async function submitBest(userId: number, gameSlug: string, score: number
   return { best: Math.max(prev?.score ?? 0, score), isRecord: score > (prev?.score ?? 0) };
 }
 
+/** Guruhning barcha vaqtdagi reytingi: shu guruhda o'ynalgan o'yinlardan to'plangan ballar */
+export async function groupAllTime(groupId: number, limit = 10) {
+  const rows = await db.select({ id: schema.groupMembers.userId, score: schema.groupMembers.pointsTotal, games: schema.groupMembers.gamesPlayed, name: schema.users.firstName })
+    .from(schema.groupMembers).innerJoin(schema.users, eq(schema.users.id, schema.groupMembers.userId))
+    .where(eq(schema.groupMembers.groupId, groupId))
+    .orderBy(desc(schema.groupMembers.pointsTotal)).limit(Math.min(limit, 100));
+  return rows.map((r, i) => ({ rank: i + 1, ...r }));
+}
+
+/** Mini App: foydalanuvchi o'ynagan guruhlar, har biridagi top-5 va o'z o'rni (barcha vaqt) */
+export async function myGroups(userId: number, limit = 5) {
+  const mine = await db.select({ groupId: schema.groupMembers.groupId, points: schema.groupMembers.pointsTotal, title: schema.groups.title })
+    .from(schema.groupMembers).innerJoin(schema.groups, eq(schema.groups.id, schema.groupMembers.groupId))
+    .where(eq(schema.groupMembers.userId, userId))
+    .orderBy(desc(schema.groupMembers.lastPlayedAt)).limit(limit);
+  return Promise.all(mine.map(async (g) => {
+    const [ahead] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.groupMembers)
+      .where(and(eq(schema.groupMembers.groupId, g.groupId), sql`${schema.groupMembers.pointsTotal} > ${g.points}`));
+    const rows = await groupAllTime(g.groupId, 5);
+    return { id: g.groupId, title: g.title, myRank: (ahead?.n ?? 0) + 1, myPoints: g.points, rows: rows.map(({ rank, id, name, score }) => ({ rank, id, name, score })) };
+  }));
+}
+
+/** Foydalanuvchining umumiy (barcha vaqt) reytingdagi o'rni */
+export async function globalRank(userId: number): Promise<{ rank: number; score: number } | null> {
+  const me = await db.query.leaderboards.findFirst({ where: and(
+    eq(schema.leaderboards.scope, 'global'), eq(schema.leaderboards.period, 'all'), eq(schema.leaderboards.gameSlug, ''),
+    eq(schema.leaderboards.groupId, 0), eq(schema.leaderboards.subjectId, userId),
+  ) });
+  if (!me) return null;
+  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.leaderboards).where(and(
+    eq(schema.leaderboards.scope, 'global'), eq(schema.leaderboards.period, 'all'), eq(schema.leaderboards.gameSlug, ''),
+    eq(schema.leaderboards.groupId, 0), sql`${schema.leaderboards.score} > ${me.score}`,
+  ));
+  return { rank: (r?.n ?? 0) + 1, score: me.score };
+}
+
 export async function top(opts: { scope: Scope; period?: string; gameSlug?: string; groupId?: number; limit?: number }) {
   const period = opts.period ?? (['global', 'game', 'game_best'].includes(opts.scope) ? 'all' : weekKey());
   const rows = await db.select().from(schema.leaderboards).where(and(

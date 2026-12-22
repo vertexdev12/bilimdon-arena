@@ -75,6 +75,10 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
         s.coins -= price; s.owned.push(id); save(s);
         return { coins: s.coins };
       }
+      case '/api/groups/mine':
+        return { globalRank: { rank: 42, score: 750 }, groups: [
+          { id: -1, title: 'Fizmat 11-B', myRank: 2, myPoints: 640, rows: people.slice(0, 5).map((name, i) => ({ rank: i + 1, id: 300 + i, name, score: 900 - i * 130 })) },
+        ] };
       case '/api/arcade/bolta/start': {
         const seed = 1 + Math.floor(Math.random() * 2_000_000_000);
         demoRuns.set(String(seed), seed);

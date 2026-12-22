@@ -3,7 +3,7 @@ import { db, schema } from '../../db/client';
 import { UserError } from '../rounds/engine';
 import { esc } from '../rounds/render';
 import type { ChatGame } from './types';
-import { meta } from './meta';
+import { meta, ROUND_MS } from './meta';
 
 /** /mytest <kod> — foydalanuvchi Mini App'da yaratgan yopiq test */
 export const ugcGame: ChatGame = {
@@ -19,7 +19,7 @@ export const ugcGame: ChatGame = {
     return {
       ...meta('ugc'),
       title: quiz.title,
-      roundMs: quiz.timeLimitSec * 1000,
+      roundMs: ROUND_MS,
       rounds: qs.map((q) => ({ kind: 'choice' as const, prompt: `<b>${esc(q.text)}</b>`, options: q.options, correct: q.correctIndex })),
     };
   },

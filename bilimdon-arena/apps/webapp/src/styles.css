@@ -196,6 +196,10 @@ p { margin: 0; }
 .bolta-result { position: absolute; inset: 22% 16px auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-m); padding: 20px 18px; text-align: center; display: grid; gap: 6px; }
 .bolta-score { font: 800 56px/1 var(--display); color: var(--gold); }
 
+/* Guruhlarim */
+.group-card { margin-bottom: 18px; }
+.group-card h3 { margin-bottom: 2px; }
+
 /* Admin panel */
 .admin-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .admin-stats div { border: 1px solid var(--line); border-radius: var(--radius-s); padding: 10px; }
