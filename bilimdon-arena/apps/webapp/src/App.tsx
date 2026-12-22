@@ -11,9 +11,13 @@ import { Leaderboard } from './screens/Leaderboard';
 import { Shop } from './screens/Shop';
 import { DailyWord } from './games/DailyWord';
 import { Duel, OnlineGame } from './games/GameView';
+import { BoltaGame } from './games/BoltaGame';
+import { Admin } from './screens/Admin';
 
 export type Overlay =
   | { kind: 'daily' }
+  | { kind: 'bolta' }
+  | { kind: 'admin' }
   | { kind: 'duel'; gameSlug: string }
   | { kind: 'session'; sessionId: string; gameSlug: string; spectate?: boolean };
 
@@ -30,6 +34,7 @@ export function App() {
       // start_param: guruhdagi "O'yinni ochish" tugmasi -> shu sessiyaga ulanish
       const sp = parseStartParam(startParam);
       if (sp.kind === 'daily') setOverlay({ kind: 'daily' });
+      if (sp.kind === 'game' && sp.slug === 'bolta') setOverlay({ kind: 'bolta' });
       if (sp.kind === 'session') {
         const s = await api<{ gameSlug: string; status: string }>(`/api/sessions/${sp.sessionId}`).catch(() => null);
         if (s) setOverlay({ kind: 'session', sessionId: sp.sessionId, gameSlug: s.gameSlug, spectate: s.status === 'active' });
@@ -50,7 +55,7 @@ export function App() {
   if (!me.subscription.ok && !gatePassed) return <SubscriptionGate missing={me.subscription.missing} onPass={() => setGatePassed(true)} />;
 
   if (overlay) {
-    const title = overlay.kind === 'daily' ? "Bugungi so'z" : getGame(overlay.gameSlug)?.title;
+    const title = overlay.kind === 'daily' ? "Bugungi so'z" : overlay.kind === 'bolta' ? 'Bolta' : overlay.kind === 'admin' ? 'Admin panel' : getGame(overlay.gameSlug)?.title;
     return (
       <div className="overlay">
         <header className="overlay-head">
@@ -58,6 +63,8 @@ export function App() {
           <h1>{title}</h1>
         </header>
         {overlay.kind === 'daily' && <DailyWord />}
+        {overlay.kind === 'bolta' && <BoltaGame />}
+        {overlay.kind === 'admin' && <Admin />}
         {overlay.kind === 'duel' && <Duel gameSlug={overlay.gameSlug} />}
         {overlay.kind === 'session' && <OnlineGame sessionId={overlay.sessionId} gameSlug={overlay.gameSlug} spectate={overlay.spectate} />}
       </div>

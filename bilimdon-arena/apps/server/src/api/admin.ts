@@ -1,0 +1,176 @@
+/** Admin panel API: statistika, foydalanuvchilar nazorati, Premium, tangalar, narxlar, sozlamalar. ADMIN_IDS orqali. */
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { asc, count, desc, eq, gt, ilike, or, sql } from 'drizzle-orm';
+import { isAdmin } from '../config/env';
+import { db, schema } from '../db/client';
+import { requireAuth } from './auth';
+import { activeChannels, addChannel, removeChannel, setChannelActive } from '../modules/subscription';
+import { getSetting, setSetting } from '../modules/settings';
+import { addPremiumDays, hasAppPremium } from '../modules/users';
+import { changeCoins } from '../modules/coins';
+import { rooms } from '../realtime/rooms';
+
+const bad = (msg: string, statusCode = 400) => Object.assign(new Error(msg), { statusCode });
+const idParam = (req: FastifyRequest) => z.coerce.number().int().parse((req.params as { id: string }).id);
+
+async function requireAdmin(req: FastifyRequest) {
+  const ctx = await requireAuth(req);
+  if (!isAdmin(ctx.user.id)) throw bad("Ruxsat yo'q", 403);
+  return ctx;
+}
+
+const SETTINGS_SCHEMAS = {
+  subscription: z.object({
+    enabled: z.boolean(), exemptTelegramPremium: z.boolean(), exemptAppPremium: z.boolean(), checkInGroups: z.boolean(),
+  }).partial(),
+  economy: z.object({
+    dailyCoinCap: z.number().int().min(0).max(100_000),
+    referralRewardCoins: z.number().int().min(0).max(100_000),
+    premiumMonthlyStars: z.number().int().min(1).max(10_000),
+  }).partial(),
+} as const;
+
+const userView = (u: typeof schema.users.$inferSelect) => ({
+  id: u.id, firstName: u.firstName, lastName: u.lastName, username: u.username, coins: u.coins, xp: u.xp, level: u.level,
+  streakDays: u.streakDays, isPremium: hasAppPremium(u), premiumUntil: u.premiumUntil, isTgPremium: u.isTgPremium,
+  isBanned: u.isBanned, isAdmin: isAdmin(u.id), lastSeenAt: u.lastSeenAt, createdAt: u.createdAt,
+});
+
+export async function registerAdminRoutes(app: FastifyInstance) {
+  // ───────── Statistika ─────────
+  app.get('/api/admin/stats', async (req) => {
+    await requireAdmin(req);
+    const [u] = await db.select({ n: count() }).from(schema.users);
+    const [today] = await db.select({ n: count() }).from(schema.users).where(sql`${schema.users.createdAt} > now() - interval '1 day'`);
+    const [active] = await db.select({ n: count() }).from(schema.users).where(sql`${schema.users.lastSeenAt} > now() - interval '1 day'`);
+    const [prem] = await db.select({ n: count() }).from(schema.users).where(gt(schema.users.premiumUntil, new Date()));
+    const [banned] = await db.select({ n: count() }).from(schema.users).where(eq(schema.users.isBanned, true));
+    const [g] = await db.select({ n: count() }).from(schema.groups).where(eq(schema.groups.isActive, true));
+    const [p] = await db.select({ n: count(), stars: sql<number>`coalesce(sum(${schema.payments.stars}),0)::int` }).from(schema.payments);
+    const recent = await db.select().from(schema.payments).orderBy(desc(schema.payments.createdAt)).limit(10);
+    return {
+      users: u!.n, newToday: today!.n, active24h: active!.n, premium: prem!.n, banned: banned!.n,
+      groups: g!.n, payments: p!.n, stars: p!.stars, online: rooms.onlineCount(), recent,
+    };
+  });
+
+  // ───────── Foydalanuvchilar ─────────
+  app.get('/api/admin/users', async (req) => {
+    await requireAdmin(req);
+    const q = z.object({
+      q: z.string().trim().max(64).default(''),
+      filter: z.enum(['all', 'premium', 'banned']).default('all'),
+      page: z.coerce.number().int().min(0).default(0),
+    }).parse(req.query);
+    const term = q.q.replace(/^@/, '');
+    const conds = [];
+    if (term) conds.push(/^\d+$/.test(term) ? eq(schema.users.id, Number(term)) : or(ilike(schema.users.firstName, `%${term}%`), ilike(schema.users.username, `%${term}%`)));
+    if (q.filter === 'premium') conds.push(gt(schema.users.premiumUntil, new Date()));
+    if (q.filter === 'banned') conds.push(eq(schema.users.isBanned, true));
+    const where = conds.length ? sql.join(conds.map((c) => sql`(${c})`), sql` and `) : undefined;
+    const rows = await db.select().from(schema.users).where(where).orderBy(desc(schema.users.lastSeenAt)).limit(30).offset(q.page * 30);
+    return { page: q.page, users: rows.map(userView), hasMore: rows.length === 30 };
+  });
+
+  app.get('/api/admin/users/:id', async (req) => {
+    await requireAdmin(req);
+    const id = idParam(req);
+    const u = await db.query.users.findFirst({ where: eq(schema.users.id, id) });
+    if (!u) throw bad('Foydalanuvchi topilmadi', 404);
+    const tx = await db.select().from(schema.coinTransactions).where(eq(schema.coinTransactions.userId, id)).orderBy(desc(schema.coinTransactions.createdAt)).limit(20);
+    const pays = await db.select().from(schema.payments).where(eq(schema.payments.userId, id)).orderBy(desc(schema.payments.createdAt)).limit(10);
+    return { user: userView(u), transactions: tx, payments: pays };
+  });
+
+  app.post('/api/admin/users/:id/coins', async (req) => {
+    const { user: admin } = await requireAdmin(req);
+    const id = idParam(req);
+    const b = z.object({ amount: z.number().int().min(-1_000_000).max(1_000_000).refine((n) => n !== 0), note: z.string().max(100).optional() }).parse(req.body);
+    const res = await changeCoins({ userId: id, amount: b.amount, reason: 'admin_adjust', refType: 'admin', refId: `${admin.id}${b.note ? `:${b.note}` : ''}` });
+    return { balance: res.balance };
+  });
+
+  app.post('/api/admin/users/:id/premium', async (req) => {
+    await requireAdmin(req);
+    const id = idParam(req);
+    const { days } = z.object({ days: z.number().int().min(-3650).max(3650) }).parse(req.body);
+    if (days > 0) await addPremiumDays(id, days);
+    else await db.update(schema.users).set({ premiumUntil: null }).where(eq(schema.users.id, id)); // 0 yoki manfiy — Premium bekor
+    const u = await db.query.users.findFirst({ where: eq(schema.users.id, id) });
+    if (!u) throw bad('Foydalanuvchi topilmadi', 404);
+    return { user: userView(u) };
+  });
+
+  app.post('/api/admin/users/:id/ban', async (req) => {
+    const { user: admin } = await requireAdmin(req);
+    const id = idParam(req);
+    const { banned } = z.object({ banned: z.boolean() }).parse(req.body);
+    if (banned && (id === admin.id || isAdmin(id))) throw bad("Adminni bloklab bo'lmaydi");
+    const [u] = await db.update(schema.users).set({ isBanned: banned }).where(eq(schema.users.id, id)).returning();
+    if (!u) throw bad('Foydalanuvchi topilmadi', 404);
+    return { user: userView(u) };
+  });
+
+  // ───────── Do'kon narxlari ─────────
+  app.get('/api/admin/shop', async (req) => {
+    await requireAdmin(req);
+    return { items: await db.select().from(schema.shopItems).orderBy(asc(schema.shopItems.sort)) };
+  });
+
+  app.patch('/api/admin/shop/:id', async (req) => {
+    await requireAdmin(req);
+    const id = z.string().max(64).parse((req.params as { id: string }).id);
+    const b = z.object({
+      title: z.string().min(1).max(80),
+      priceCoins: z.number().int().min(0).max(1_000_000).nullable(),
+      priceStars: z.number().int().min(1).max(100_000).nullable(),
+      isActive: z.boolean(),
+    }).partial().parse(req.body);
+    const [item] = await db.update(schema.shopItems).set(b).where(eq(schema.shopItems.id, id)).returning();
+    if (!item) throw bad('Mahsulot topilmadi', 404);
+    return { item };
+  });
+
+  // ───────── Sozlamalar (obuna, iqtisod: Premium narxi, kunlik tanga limiti, referal mukofoti) ─────────
+  app.get('/api/admin/settings', async (req) => {
+    await requireAdmin(req);
+    return { subscription: await getSetting('subscription'), economy: await getSetting('economy'), channels: await activeChannels() };
+  });
+  app.put('/api/admin/settings/:key', async (req) => {
+    await requireAdmin(req);
+    const key = (req.params as { key: string }).key;
+    if (key !== 'subscription' && key !== 'economy') throw bad("Noma'lum kalit", 404);
+    return setSetting(key, SETTINGS_SCHEMAS[key].parse(req.body));
+  });
+
+  // ───────── Majburiy obuna kanallari ─────────
+  app.post('/api/admin/channels', async (req) => {
+    await requireAdmin(req);
+    const b = z.object({ chatId: z.number().int(), title: z.string(), username: z.string().optional(), inviteLink: z.string().url().optional() }).parse(req.body);
+    return addChannel(b);
+  });
+  app.patch('/api/admin/channels/:id', async (req) => {
+    await requireAdmin(req);
+    await setChannelActive(idParam(req), z.object({ isActive: z.boolean() }).parse(req.body).isActive);
+    return { ok: true };
+  });
+  app.delete('/api/admin/channels/:id', async (req) => {
+    await requireAdmin(req);
+    await removeChannel(idParam(req));
+    return { ok: true };
+  });
+
+  // ───────── Turnirlar ─────────
+  app.post('/api/admin/tournaments', async (req) => {
+    await requireAdmin(req);
+    const b = z.object({
+      title: z.string(), gameSlug: z.string(), kind: z.enum(['timed', 'daily_challenge', 'sponsored']).default('timed'),
+      startsAt: z.coerce.date(), endsAt: z.coerce.date(), entryFeeCoins: z.number().int().min(0).default(0),
+      prizes: z.array(z.object({ place: z.number().int(), coins: z.number().int().optional(), premiumDays: z.number().int().optional(), item: z.string().optional() })).default([]),
+      boostsAllowed: z.boolean().default(false), sponsorName: z.string().optional(), sponsorLogoUrl: z.string().url().optional(), sponsorUrl: z.string().url().optional(),
+    }).parse(req.body);
+    const [t] = await db.insert(schema.tournaments).values(b).returning();
+    return t;
+  });
+}

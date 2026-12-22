@@ -20,10 +20,13 @@ const TABS = [
   { id: 'chess', label: 'Shaxmat', q: 'scope=game&game=shaxmat' },
   { id: 'quiz', label: 'Viktorina', q: 'scope=game&game=quiz' },
   { id: 'xo', label: 'X-O', q: 'scope=game&game=xo' },
+  { id: 'bolta', label: 'Bolta rekordi', q: 'scope=game_best&game=bolta', unit: 'ochko' },
+  { id: 'flags', label: 'Bayroq', q: 'scope=game&game=bayroq' },
+  { id: 'math', label: 'Matematika', q: 'scope=game&game=matematika' },
 ];
 
 export function Leaderboard() {
-  const [tab, setTab] = useState(TABS[0]!);
+  const [tab, setTab] = useState<(typeof TABS)[number]>(TABS[0]!);
   const [rows, setRows] = useState<LbRow[]>([]);
   useEffect(() => { api<{ rows: LbRow[] }>(`/api/leaderboard?${tab.q}`).then((r) => setRows(r.rows)).catch(() => setRows([])); }, [tab]);
   return (
@@ -32,7 +35,7 @@ export function Leaderboard() {
       <div className="chips" role="tablist">
         {TABS.map((t) => <button key={t.id} role="tab" aria-selected={t.id === tab.id} className={t.id === tab.id ? 'chip on' : 'chip'} onClick={() => setTab(t)}>{t.label}</button>)}
       </div>
-      <Board rows={rows} />
+      <Board rows={rows} unit={'unit' in tab ? tab.unit : 'ball'} />
     </div>
   );
 }

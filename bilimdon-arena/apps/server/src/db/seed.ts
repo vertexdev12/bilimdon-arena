@@ -1,13 +1,13 @@
-import { count } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { GAMES } from '@bilimdon/shared';
 import { db, schema } from './client';
-import { TARIX, GEOGRAFIYA } from '../data/questions';
 
-/** Boshlang'ich ma'lumotlar: o'yin turlari, do'kon, tizim quizlari. Idempotent. */
+/** Boshlang'ich ma'lumotlar: o'yin turlari va do'kon. Idempotent. Viktorina savollari kodda (content/quiz). */
 export async function seedIfEmpty() {
   await db.insert(schema.gameTypes)
     .values(GAMES.map((g) => ({ slug: g.slug, title: g.title, category: g.category, surface: g.surface, status: g.status })))
-    .onConflictDoNothing();
+    // nom/holat koddan yangilanadi; admin o'chirgan (isEnabled=false) o'yin o'chiqligicha qoladi
+    .onConflictDoUpdate({ target: schema.gameTypes.slug, set: { title: sql`excluded.title`, category: sql`excluded.category`, surface: sql`excluded.surface`, status: sql`excluded.status` } });
 
   const items: (typeof schema.shopItems.$inferInsert)[] = [
     // Profil ramkalari
@@ -20,9 +20,6 @@ export async function seedIfEmpty() {
     // O'yin skinlari
     { id: 'skin_chess_marble', category: 'skin', gameSlug: 'shaxmat', title: 'Shaxmat: Marmar taxta', priceCoins: 700, sort: 20 },
     { id: 'skin_chess_neon', category: 'skin', gameSlug: 'shaxmat', title: 'Shaxmat: Neon figuralar', priceCoins: 900, sort: 21 },
-    { id: 'skin_ludo_gold', category: 'skin', gameSlug: 'ludo', title: 'Ludo: Oltin toshlar', priceCoins: 700, sort: 22, isActive: false },
-    { id: 'skin_shayba_ice', category: 'skin', gameSlug: 'shayba', title: 'Shayba: Muz maydon', priceCoins: 700, sort: 23, isActive: false },
-    { id: 'skin_tennis_pro', category: 'skin', gameSlug: 'tennis', title: 'Stol tennisi: Pro raketka', priceCoins: 700, sort: 24, isActive: false },
     // Quiz boostlari (rasmiy turnirlarda cheklangan)
     { id: 'boost_5050', category: 'boost', gameSlug: 'quiz', title: '50/50', priceCoins: 50, allowedInTournaments: false, sort: 30 },
     { id: 'boost_freeze', category: 'boost', gameSlug: 'quiz', title: 'Vaqtni to\'xtatish (5s)', priceCoins: 70, allowedInTournaments: false, sort: 31 },
@@ -35,14 +32,6 @@ export async function seedIfEmpty() {
     { id: 'emoji_pack_friends', category: 'badge', title: 'Do\'stlar emoji to\'plami', isActive: false, sort: 91 },
   ];
   await db.insert(schema.shopItems).values(items).onConflictDoNothing();
-
-  const [{ n }] = await db.select({ n: count() }).from(schema.quizzes);
-  if (Number(n) === 0) {
-    for (const [slug, title, subject, list] of [['tarix', 'O\'zbekiston tarixi', 'tarix', TARIX], ['geografiya', 'Geografiya', 'geografiya', GEOGRAFIYA]] as const) {
-      const [q] = await db.insert(schema.quizzes).values({ slug, title, subject }).returning();
-      await db.insert(schema.questions).values(list.map((x) => ({ quizId: q!.id, text: x.text, options: x.options, correctIndex: x.correct, explanation: x.explanation })));
-    }
-  }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

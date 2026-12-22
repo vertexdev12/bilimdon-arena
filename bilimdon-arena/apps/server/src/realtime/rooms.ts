@@ -9,6 +9,8 @@ import type { GameOutcome } from './types';
 
 interface Conn { ws: WebSocket; userId: number; name: string }
 
+export interface MatchStartedInfo { sessionId: string; gameSlug: string; chatId: number | null; chatMessageId: number | null; players: PlayerInfo[] }
+
 interface Room {
   id: string;
   gameSlug: string;
@@ -33,6 +35,8 @@ interface Room {
 export class RoomManager {
   private rooms = new Map<string, Room>();
   private online = new Map<number, number>(); // userId -> ochiq ulanishlar soni
+  /** Ikkinchi o'yinchi qo'shilib o'yin boshlanganda (bot xabarnomasi index.ts da ulanadi) */
+  onMatchStarted: (info: MatchStartedInfo) => Promise<void> = async () => {};
 
   onlineCount() { return this.online.size; }
   onlineUserIds() { return [...this.online.keys()]; }
@@ -100,6 +104,8 @@ export class RoomManager {
           room.startedAt = now;
           room.state = rt.start ? rt.start(room.state, now) : room.state;
           await db.update(schema.gameSessions).set({ status: 'active', startedAt: new Date(now), state: room.state }).where(eq(schema.gameSessions.id, room.id));
+          const info = { sessionId: room.id, gameSlug: room.gameSlug, chatId: room.chatId, chatMessageId: room.chatMessageId, players: [...room.players] };
+          void this.onMatchStarted(info).catch((e) => console.error('[rooms] onMatchStarted', e));
         }
       }
       this.broadcast(room);

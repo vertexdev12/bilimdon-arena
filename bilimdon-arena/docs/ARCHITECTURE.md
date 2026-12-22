@@ -29,10 +29,10 @@ bilimdon/
 │     ├─ db/schema.ts          # ORM sxema, migrate.ts, seed.ts
 │     ├─ auth/initData.ts      # HMAC-SHA256 tekshiruv
 │     ├─ api/                  # REST (routes.ts), auth.ts
-│     ├─ bot/                  # bot.ts, chatGames.ts (chat dvigateli), content.ts
+│     ├─ bot/                  # bot.ts, texts.ts, rounds/ (raund dvigateli), games/ (har o'yin alohida modul)
 │     ├─ realtime/             # rooms.ts, ws.ts, games/{xo,chess}.ts — adapterlar
 │     ├─ modules/              # subscription, coins, referral, payments, leaderboard, sessions, daily, users, settings
-│     └─ data/questions.ts     # boshlang'ich savollar, bayroqlar, maqollar
+│     └─ content/              # 195 davlat, 1000+ viktorina savoli, matematika, so'zlar, maqollar, emoji
 └─ apps/webapp/src/
    ├─ lib/                     # telegram.ts (SDK), api.ts, demo.ts, useSession.ts
    ├─ screens/                 # Home, Games, Groups, Leaderboard, Shop
@@ -41,8 +41,8 @@ bilimdon/
 ```
 
 ### Yangi o'yin qo'shish (modul)
-1. `shared/games/registry.ts` ga yozuv (`status: 'planned'` → `'beta'` → `'live'`).
-2. Chat o'yini bo'lsa: `bot/content.ts` da raund generatori + `bot.ts` da buyruq — dvigatel (`chatGames.ts`) tayyor.
+1. `shared/games/registry.ts` ga yozuv (`status: 'beta'` → `'live'`).
+2. Chat o'yini bo'lsa: `bot/games/<o'yin>.ts` (`ChatGame.build` → raundlar) va `bot/games/index.ts` ro'yxatiga qo'shish. Buyruqlar registry'dan olinadi. O'yinni olib tashlash — ro'yxatdan chiqarish.
 3. Real-time stol o'yini bo'lsa: `realtime/games/<slug>.ts` da `RealtimeGame` interfeysi (`init`, `applyMove`, `outcome`, `checkTimeout`, `publicState`) va `realtime/games/index.ts` ga qo'shish. Xonalar, taymer, kuzatuvchilar, natijani guruhga chiqarish, reyting va referal — avtomatik.
 4. Webapp'da taxta komponenti va `GameView.tsx` da ulash.
 
@@ -103,7 +103,9 @@ Mini App ochiladi: initData.start_param = "s_aB3x.."
 ```
 
 ### Guruh chatidagi tezkor o'yinlar
-`chatGames.ts`: raund → inline tugmalar (`cg:<token>:<raund>:<variant>`) → 8–12 s taymer → har bir to'g'ri javobga `100 + speed bonus (≤50) + birinchi javob bonusi (20)` → xabar tahrirlanib to'g'ri javob va top-3 ko'rsatiladi → yakunda jadval va `rewardPlayer` (reyting, liga, kunlik limitli tanga, referal).
+`bot/rounds/engine.ts`: raund → 4 variantli inline tugmalar (`q:<token>:<raund>:<variant>`, har kim bir marta) → taymer (bayroq/viktorina 15 s, qiyin savol 20 s, matematika 10 s, so'z 30 s) → vaqt tugagach xabar tahrirlanadi: to'g'ri javob, ✅ kim topdi (vaqti bilan), ❌ kim adashdi (tanlovi bilan) → 10 (matematikada 20) raunddan keyin 🥇🥈🥉 va qolganlar to'g'ri javoblar soni bo'yicha. Ball: har to'g'ri javob 10, podium bonusi 15/10/5; teng bo'lsa tezroq javob bergan yuqorida. `rewardChatGame` → reyting, liga, kunlik limitli tanga, referal. Holat xotirada (server qayta ishga tushsa faol o'yin tugaydi).
+
+Bolta (arkada): `shared/games/bolta.ts` — deterministik simulyatsiya. Server `POST /api/arcade/bolta/start` da seed beradi, mijoz bosishlarni (`[ms, 0|1]`) `finish` ga yuboradi, server qayta o'ynab ochkoni hisoblaydi (tez bosish, vaqt mos kelmasligi rad etiladi), rekord `game_best` reytingiga yoziladi.
 
 ## 4. MVP'ni bosqichma-bosqich ishga tushirish
 
@@ -111,7 +113,7 @@ Mini App ochiladi: initData.start_param = "s_aB3x.."
 | --- | --- | --- |
 | **0. MVP** | `/quiz` (tarix, matematika, geografiya), `/bayroq`, `/soz`, kunlik so'z, `/shaxmat`, `/xo`, majburiy obuna, Guruhlar ligasi, reytinglar, do'kon, Stars, anti-cheat referal | ushbu kodda |
 | 1 | `/maqol` (beta), UGC testlar UI, turnir jadvali UI, admin veb-panel | backend tayyor, UI qisman |
-| 2 | Matematika sprint 1v1, Viloyatlar (rasmli), Emoji top, Shashka, Quoridor | `RealtimeGame` adapterlari |
+| 2 | Matematika sprint 1v1, Viloyatlar (rasmli), Shashka, Quoridor | `RealtimeGame` adapterlari |
 | 3 | Ludo, UNO, Karta, Jumanji | yashirin holat uchun `publicState` per-player kengaytmasi |
 | 4 | Arkada (Penalti, Nishon, Bomba, Stol tennisi...) | klient fizikasi + server tomonda natija tekshiruvi |
 | 5 | Masshtab: Redis pub/sub (xonalar), BullMQ (taymerlar), bir nechta instans | — |

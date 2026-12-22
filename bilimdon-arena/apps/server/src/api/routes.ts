@@ -1,13 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { and, asc, desc, eq, sql, count } from 'drizzle-orm';
+import { and, asc, eq, sql, count } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import { GAMES, miniAppLink, parseStartParam, getGame } from '@bilimdon/shared';
 import { env, isAdmin } from '../config/env';
 import { db, schema } from '../db/client';
 import { requireAuth } from './auth';
-import { checkSubscription, activeChannels, addChannel, removeChannel, setChannelActive } from '../modules/subscription';
-import { getSetting, setSetting, DEFAULT_SETTINGS } from '../modules/settings';
+import { registerAdminRoutes } from './admin';
+import { registerArcadeRoutes } from './arcade';
+import { checkSubscription } from '../modules/subscription';
 import { hasAppPremium } from '../modules/users';
 import { createSession, getSession, liveSessions } from '../modules/sessions';
 import { top, weekKey } from '../modules/leaderboard';
@@ -34,6 +35,7 @@ export async function registerRoutes(app: FastifyInstance) {
         coins: user.coins, xp: user.xp, level: user.level, streakDays: user.streakDays,
         ratingChess: user.ratingChess, ratingXo: user.ratingXo, frame: user.equippedFrame,
         isPremium: hasAppPremium(user), premiumUntil: user.premiumUntil, favoriteGames: user.favoriteGames,
+        isAdmin: isAdmin(user.id),
       },
       subscription: sub,
       startParam: sp,
@@ -51,7 +53,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.get('/api/games', async () => {
     const overrides = await db.select().from(schema.gameTypes);
     const m = new Map(overrides.map((o) => [o.slug, o]));
-    return GAMES.filter((g) => m.get(g.slug)?.isEnabled !== false).map((g) => ({ ...g, status: m.get(g.slug)?.status ?? g.status }));
+    return GAMES.filter((g) => m.get(g.slug)?.isEnabled !== false);
   });
 
   app.post('/api/games/:slug/favorite', async (req) => {
@@ -96,10 +98,10 @@ export async function registerRoutes(app: FastifyInstance) {
   app.get('/api/leaderboard', async (req) => {
     await requireAuth(req);
     const q = z.object({
-      scope: z.enum(['global', 'weekly', 'game', 'group', 'group_league']).default('weekly'),
+      scope: z.enum(['global', 'weekly', 'game', 'game_best', 'group', 'group_league']).default('weekly'),
       game: z.string().optional(), groupId: z.coerce.number().optional(),
     }).parse(req.query);
-    return { period: q.scope === 'global' || q.scope === 'game' ? 'all' : weekKey(), rows: await top({ scope: q.scope, gameSlug: q.game, groupId: q.groupId }) };
+    return { period: ['global', 'game', 'game_best'].includes(q.scope) ? 'all' : weekKey(), rows: await top({ scope: q.scope, gameSlug: q.game, groupId: q.groupId }) };
   });
 
   // ───────── Kunlik so'z / vazifalar ─────────
@@ -187,54 +189,6 @@ export async function registerRoutes(app: FastifyInstance) {
     return { code, groupCommand: `/mytest ${code}`, link: miniAppLink(env.BOT_USERNAME, env.MINIAPP_SHORT_NAME, { kind: 'quiz', code }) };
   });
 
-  // ───────── Admin ─────────
-  const requireAdmin = async (req: Parameters<typeof requireAuth>[0]) => {
-    const ctx = await requireAuth(req);
-    if (!isAdmin(ctx.user.id)) throw bad('Ruxsat yo\'q', 403);
-    return ctx;
-  };
-  app.get('/api/admin/settings', async (req) => {
-    await requireAdmin(req);
-    return { subscription: await getSetting('subscription'), economy: await getSetting('economy'), channels: await activeChannels() };
-  });
-  app.put('/api/admin/settings/:key', async (req) => {
-    await requireAdmin(req);
-    const key = (req.params as { key: string }).key as keyof typeof DEFAULT_SETTINGS;
-    if (!(key in DEFAULT_SETTINGS)) throw bad('Noma\'lum kalit', 404);
-    return setSetting(key, req.body as never);
-  });
-  app.post('/api/admin/channels', async (req) => {
-    await requireAdmin(req);
-    const b = z.object({ chatId: z.number().int(), title: z.string(), username: z.string().optional(), inviteLink: z.string().url().optional() }).parse(req.body);
-    return addChannel(b);
-  });
-  app.patch('/api/admin/channels/:id', async (req) => {
-    await requireAdmin(req);
-    await setChannelActive(Number((req.params as { id: string }).id), z.object({ isActive: z.boolean() }).parse(req.body).isActive);
-    return { ok: true };
-  });
-  app.delete('/api/admin/channels/:id', async (req) => {
-    await requireAdmin(req);
-    await removeChannel(Number((req.params as { id: string }).id));
-    return { ok: true };
-  });
-  app.post('/api/admin/tournaments', async (req) => {
-    await requireAdmin(req);
-    const b = z.object({
-      title: z.string(), gameSlug: z.string(), kind: z.enum(['timed', 'daily_challenge', 'sponsored']).default('timed'),
-      startsAt: z.coerce.date(), endsAt: z.coerce.date(), entryFeeCoins: z.number().int().min(0).default(0),
-      prizes: z.array(z.object({ place: z.number().int(), coins: z.number().int().optional(), premiumDays: z.number().int().optional(), item: z.string().optional() })).default([]),
-      boostsAllowed: z.boolean().default(false), sponsorName: z.string().optional(), sponsorLogoUrl: z.string().url().optional(), sponsorUrl: z.string().url().optional(),
-    }).parse(req.body);
-    const [t] = await db.insert(schema.tournaments).values(b).returning();
-    return t;
-  });
-  app.get('/api/admin/stats', async (req) => {
-    await requireAdmin(req);
-    const [u] = await db.select({ n: count() }).from(schema.users);
-    const [g] = await db.select({ n: count() }).from(schema.groups);
-    const [p] = await db.select({ n: count(), stars: sql<number>`coalesce(sum(${schema.payments.stars}),0)` }).from(schema.payments);
-    const recent = await db.select().from(schema.payments).orderBy(desc(schema.payments.createdAt)).limit(10);
-    return { users: u!.n, groups: g!.n, payments: p!.n, stars: p!.stars, online: rooms.onlineCount(), recent };
-  });
+  await registerArcadeRoutes(app);
+  await registerAdminRoutes(app);
 }

@@ -32,6 +32,7 @@ export function Home({ me, open, goTab }: { me: Me; open: (o: Overlay) => void; 
         </div>
         <div className="coins" aria-label="Tangalar"><b>{u.coins}</b><small>tanga</small></div>
       </header>
+      {u.isAdmin && <button className="btn ghost small" style={{ marginTop: 8 }} onClick={() => open({ kind: 'admin' })}>⚙️ Admin panel</button>}
 
       <button className="daily" onClick={() => open({ kind: 'daily' })}>
         <div>
@@ -39,6 +40,14 @@ export function Home({ me, open, goTab }: { me: Me; open: (o: Overlay) => void; 
           <p>5 harfli o'zbekcha so'zni 6 urinishda toping. Hamma uchun bir xil.</p>
         </div>
         <div className="daily-tiles" aria-hidden>{['B', 'I', 'L', 'I', 'M'].map((l, i) => <span key={i} className={i === 1 ? 'c' : i === 3 ? 'p' : ''}>{l}</span>)}</div>
+      </button>
+
+      <button className="home-arcade" onClick={() => open({ kind: 'bolta' })}>
+        <span className="emoji" aria-hidden>🪓</span>
+        <div className="grow">
+          <h2>Bolta</h2>
+          <p>Chinorni kesing, shoxlar va chaqmoqdan qoching. Rekordingiz reytingga yoziladi.</p>
+        </div>
       </button>
 
       <section>

@@ -1,11 +1,12 @@
 /** Demo rejim: backend'siz Vercel preview'da UI va o'yinlarni ko'rsatish uchun. Ma'lumotlar haqiqiy emas. */
-import { DAILY_WORDS, dailyKey, dailyWordIndex, isValidGuessShape, normalizeUz, scoreGuess, GAMES } from '@bilimdon/shared';
+import { DAILY_WORDS, dailyKey, dailyWordIndex, isValidGuessShape, normalizeUz, scoreGuess, GAMES, boltaReplay, type BoltaTap } from '@bilimdon/shared';
 
 const KEY = `bilimdon-demo-${dailyKey()}`;
 const load = (): { guesses: string[]; coins: number; favs: string[]; owned: string[] } =>
   JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? { guesses: [], coins: 750, favs: ['quiz', 'shaxmat'], owned: [] };
 const save = (s: ReturnType<typeof load>) => localStorage.setItem(KEY, JSON.stringify(s));
 
+const demoRuns = new Map<string, number>();
 const people = ['Dilnoza', 'Jasur', 'Malika', 'Sardor', 'Nodira', 'Bekzod', 'Shahzoda', 'Otabek', 'Gulnora', 'Aziz'];
 const groups = ['Fizmat 11-B', 'Samarqand bilimdonlari', 'IT Park rezidentlari', 'Navoiy kitobxonlari', 'Toshkent shaxmatchilari', 'Andijon olimpiadachilari'];
 
@@ -23,7 +24,7 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
     switch (p) {
       case '/api/me':
         return {
-          user: { id: 1, firstName: 'Mehmon', username: null, photoUrl: null, coins: s.coins, xp: 1340, level: 4, streakDays: 3, ratingChess: 1284, ratingXo: 1190, frame: 'frame_gold', isPremium: false, favoriteGames: s.favs },
+          user: { id: 1, firstName: 'Mehmon', username: null, photoUrl: null, coins: s.coins, xp: 1340, level: 4, streakDays: 3, ratingChess: 1284, ratingXo: 1190, frame: 'frame_gold', isPremium: false, favoriteGames: s.favs, isAdmin: true },
           subscription: { ok: true, missing: [] }, startParam: { kind: 'none' }, referralLink: 'https://t.me/BilimdonArenaBot/play?startapp=r_1', onlineNow: 128,
         };
       case '/api/games': return GAMES;
@@ -74,6 +75,40 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
         s.coins -= price; s.owned.push(id); save(s);
         return { coins: s.coins };
       }
+      case '/api/arcade/bolta/start': {
+        const seed = 1 + Math.floor(Math.random() * 2_000_000_000);
+        demoRuns.set(String(seed), seed);
+        return { runId: String(seed), seed };
+      }
+      case '/api/arcade/bolta/finish': {
+        const b = opts.body as { runId: string; taps: BoltaTap[] };
+        const seed = demoRuns.get(b.runId);
+        if (!seed) throw new Error("O'yin topilmadi");
+        demoRuns.delete(b.runId);
+        const r = boltaReplay(seed, b.taps);
+        if (!r.ok) throw new Error(r.error);
+        const prev = Number(localStorage.getItem('bilimdon-demo-bolta') ?? 0);
+        if (r.score > prev) localStorage.setItem('bilimdon-demo-bolta', String(r.score));
+        return { score: r.score, death: r.death, best: Math.max(prev, r.score), isRecord: r.score > prev, points: Math.min(50, Math.floor(r.score / 4)), coins: 0 };
+      }
+      case '/api/admin/stats':
+        return { users: 12840, newToday: 214, active24h: 3120, premium: 386, banned: 12, groups: 642, payments: 1180, stars: 96400, online: 128 };
+      case '/api/admin/users':
+        return { page: 0, hasMore: false, users: people.map((name, i) => ({
+          id: 100200 + i, firstName: name, username: name.toLowerCase(), coins: 1500 - i * 120, level: 9 - (i % 5), isPremium: i % 4 === 0,
+          premiumUntil: i % 4 === 0 ? new Date(Date.now() + 20 * 86400_000).toISOString() : null, isBanned: i === 7, isAdmin: false, lastSeenAt: new Date().toISOString(),
+        })) };
+      case '/api/admin/shop':
+        return { items: [
+          { id: 'frame_silver', category: 'frame', title: 'Kumush ramka', priceCoins: 300, priceStars: null, isActive: true },
+          { id: 'frame_gold', category: 'frame', title: 'Oltin ramka', priceCoins: 800, priceStars: null, isActive: true },
+          { id: 'boost_5050', category: 'boost', title: '50/50', priceCoins: 50, priceStars: null, isActive: true },
+          { id: 'coins_500', category: 'coins', title: '500 tanga', priceCoins: null, priceStars: 50, isActive: true },
+          { id: 'coins_1200', category: 'coins', title: '1200 tanga (+20%)', priceCoins: null, priceStars: 100, isActive: true },
+        ] };
+      case '/api/admin/settings':
+        return { economy: { dailyCoinCap: 500, referralRewardCoins: 100, premiumMonthlyStars: 150 },
+          subscription: { enabled: false, checkInGroups: false, exemptTelegramPremium: false, exemptAppPremium: true }, channels: [] };
       case '/api/payments/invoice': throw new Error("Stars to'lovi faqat Telegram ichida ishlaydi");
       case '/api/sessions': throw new Error("Onlayn duel uchun backend kerak. Demo'da bot bilan o'ynang.");
       default:
@@ -82,6 +117,7 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
           s.favs = s.favs.includes(slug) ? s.favs.filter((x) => x !== slug) : [...s.favs, slug]; save(s);
           return { favoriteGames: s.favs };
         }
+        if (p.startsWith('/api/admin/')) throw new Error("Demo rejimda o'zgarishlar saqlanmaydi");
         throw new Error('Demo: mavjud emas');
     }
   })();

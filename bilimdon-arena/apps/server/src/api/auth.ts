@@ -1,5 +1,5 @@
 import type { FastifyRequest } from 'fastify';
-import { env } from '../config/env';
+import { env, isAdmin } from '../config/env';
 import { verifyInitData, InitDataError, type VerifiedInitData } from '../auth/initData';
 import { upsertUser } from '../modules/users';
 import { parseStartParam } from '@bilimdon/shared';
@@ -34,11 +34,14 @@ export async function authenticate(raw: string): Promise<AuthContext> {
 export async function requireAuth(req: FastifyRequest): Promise<AuthContext> {
   const h = req.headers.authorization ?? '';
   const raw = h.startsWith('tma ') ? h.slice(4) : '';
+  let ctx: AuthContext;
   try {
-    return await authenticate(raw);
+    ctx = await authenticate(raw);
   } catch (e) {
     const err = new Error(e instanceof InitDataError ? e.message : 'Avtorizatsiya xatosi') as Error & { statusCode: number };
     err.statusCode = 401;
     throw err;
   }
+  if (ctx.user.isBanned && !isAdmin(ctx.user.id)) throw Object.assign(new Error('🚫 Hisobingiz bloklangan'), { statusCode: 403 });
+  return ctx;
 }

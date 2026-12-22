@@ -4,6 +4,7 @@ import postgres from 'postgres';
 import { PGlite } from '@electric-sql/pglite';
 import * as schema from './schema';
 import { env } from '../config/env';
+import { connectWithRetry } from './connectRetry';
 
 /**
  * DATABASE_URL:
@@ -17,7 +18,16 @@ function create(url: string) {
     const client = path === 'memory' ? new PGlite() : new PGlite(path);
     return drizzlePglite(client, { schema });
   }
-  const client = postgres(url, { max: 10 });
+  // `socket` postgres.js'da ishlaydi (src/connection.js), lekin tiplarida yo'q.
+  const options = {
+    max: 10,
+    // Baza uxlab qolgan bo'lsa (Railway bepul tarifi), uyg'onguncha qayta ulanadi.
+    socket: ({ host, port }: { host: string[]; port: number[] }) =>
+      connectWithRetry(host[0] ?? 'localhost', port[0] ?? 5432, {
+        onRetry: (n, code, ms) => console.warn(`[db] ${code}, ${ms} ms dan keyin qayta urinish (#${n})`),
+      }),
+  } as postgres.Options<{}>;
+  const client = postgres(url, options);
   return drizzlePg(client, { schema });
 }
 

@@ -4,12 +4,14 @@
  *   r_<telegramId>  — referal havola
  *   q_<quizCode>    — UGC (shaxsiy) test
  *   d               — kunlik so'z
+ *   g_<slug>        — o'yinni to'g'ridan-to'g'ri ochish (masalan g_bolta)
  */
 export type StartParam =
   | { kind: 'session'; sessionId: string }
   | { kind: 'referral'; referrerId: number }
   | { kind: 'quiz'; code: string }
   | { kind: 'daily' }
+  | { kind: 'game'; slug: string }
   | { kind: 'none' };
 
 const SAFE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -24,6 +26,8 @@ export function encodeStartParam(p: StartParam): string {
       return `q_${p.code}`;
     case 'daily':
       return 'd';
+    case 'game':
+      return `g_${p.slug}`;
     default:
       return '';
   }
@@ -37,6 +41,7 @@ export function parseStartParam(raw: string | null | undefined): StartParam {
   if (!SAFE.test(value)) return { kind: 'none' };
   if (prefix === 's') return { kind: 'session', sessionId: value };
   if (prefix === 'q') return { kind: 'quiz', code: value };
+  if (prefix === 'g' && /^[a-z0-9_]{1,32}$/.test(value)) return { kind: 'game', slug: value };
   if (prefix === 'r' && /^\d{1,15}$/.test(value)) return { kind: 'referral', referrerId: Number(value) };
   return { kind: 'none' };
 }

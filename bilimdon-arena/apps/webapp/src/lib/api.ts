@@ -36,7 +36,7 @@ export const wsUrl = () => {
 export interface Me {
   user: {
     id: number; firstName: string; username: string | null; photoUrl: string | null; coins: number; xp: number; level: number;
-    streakDays: number; ratingChess: number; ratingXo: number; frame: string | null; isPremium: boolean; favoriteGames: string[];
+    streakDays: number; ratingChess: number; ratingXo: number; frame: string | null; isPremium: boolean; favoriteGames: string[]; isAdmin?: boolean;
   };
   subscription: { ok: boolean; missing: { chatId: number; title: string; url: string | null }[] };
   startParam: { kind: string; sessionId?: string };

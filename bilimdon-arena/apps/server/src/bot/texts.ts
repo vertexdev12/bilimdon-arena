@@ -1,0 +1,33 @@
+/** Bot matnlari va buyruqlar menyusi — bir joyda */
+
+export const START_TEXT = (name: string) =>
+  `Assalomu alaykum, <b>${name}</b>! 👋\n\n` +
+  `<b>Bilimdon Arena</b> — guruhingiz bilan bellashadigan intellektual o'yinlar.\n\n` +
+  `🧠 Guruhda: /quiz, /bayroq, /matematika, /soz, /maqol, /emoji\n` +
+  `♟️ Duel (Mini App): /shaxmat, /xo\n🪓 Arkada: /bolta\n` +
+  `🏆 Reyting: /reyting, /liga · 📅 Kunlik so'z: /kunlik\n⭐ Premium va tangalar: /premium`;
+
+export const HELP_TEXT =
+  `<b>Guruh o'yinlari</b> (10 raund, 4 variantli tugmalar)\n` +
+  `/quiz — 1000+ savolli viktorina\n   <i>/quiz oson · ortacha · qiyin · uzbekiston · tarix · geografiya · fan · biologiya · matematika · adabiyot · texnologiya · sport · umumiy</i>\n` +
+  `/bayroq — 195 davlat bayrog'i\n/matematika — 20 misol, har 10 soniyada, qiyinlashib boradi\n` +
+  `/soz — aralash harflardan so'z (javobni chatga yozing)\n/maqol — maqolni davom ettiring\n/emoji — emoji topishmoqlar\n/mytest &lt;kod&gt; — o'zingiz tuzgan test\n\n` +
+  `<b>Mini App</b>\n/shaxmat, /xo — guruhga chaqiruv: birinchi qo'shilgan raqib bo'ladi\n/bolta — arkada o'yini\n/kunlik — kunlik so'z\n\n` +
+  `<b>Reyting</b>: /reyting (guruh), /liga (guruhlar ligasi)\n/stop — o'yinni to'xtatish (guruh admini)`;
+
+export const BOT_COMMANDS = [
+  { command: 'quiz', description: 'Viktorina (1000+ savol)' },
+  { command: 'bayroq', description: 'Bayroqni top' },
+  { command: 'matematika', description: '20 misol, qiyinlashib boradi' },
+  { command: 'soz', description: "So'z o'yini" },
+  { command: 'maqol', description: 'Maqolni davom ettir' },
+  { command: 'emoji', description: 'Emoji topishmoq' },
+  { command: 'shaxmat', description: 'Shaxmat dueli (Mini App)' },
+  { command: 'xo', description: 'X-O dueli (Mini App)' },
+  { command: 'bolta', description: 'Bolta — arkada o\'yini' },
+  { command: 'reyting', description: 'Guruh reytingi' },
+  { command: 'liga', description: 'Guruhlar ligasi' },
+  { command: 'kunlik', description: "Kunlik so'z" },
+  { command: 'help', description: 'Yordam' },
+  { command: 'stop', description: "O'yinni to'xtatish" },
+];

@@ -1,6 +1,6 @@
 import { Bot, InlineKeyboard, type Context } from 'grammy';
 import { eq } from 'drizzle-orm';
-import { findGameByCommand, getGame, miniAppLink, parseStartParam } from '@bilimdon/shared';
+import { getGame, miniAppLink, parseStartParam } from '@bilimdon/shared';
 import { env, isAdmin } from '../config/env';
 import { db, schema } from '../db/client';
 import { upsertUser } from '../modules/users';
@@ -11,8 +11,11 @@ import { createSession, setSessionMessage } from '../modules/sessions';
 import { setChatNotifier, esc } from '../modules/gameResults';
 import { top } from '../modules/leaderboard';
 import { validatePreCheckout, fulfillPayment, sendStarsInvoice } from '../modules/payments';
-import { startChatGame, stopChatGame, handleChatAnswerCallback, handleChatTextAnswer, isChatBusy } from './chatGames';
-import { quizRounds, flagRounds, maqolRounds, scrambleRounds, type QuizSubject } from './content';
+import { RoundEngine, UserError } from './rounds/engine';
+import { telegramTransport } from './rounds/telegram';
+import { CHAT_GAMES, type ChatGame } from './games';
+import { rewardChatGame } from './games/rewards';
+import { HELP_TEXT, START_TEXT, BOT_COMMANDS } from './texts';
 
 const isGroup = (ctx: Context) => ctx.chat?.type === 'group' || ctx.chat?.type === 'supergroup';
 const link = (p: Parameters<typeof miniAppLink>[2]) => miniAppLink(env.BOT_USERNAME, env.MINIAPP_SHORT_NAME, p);
@@ -53,8 +56,17 @@ export function createBot() {
     await bot.api.sendMessage(chatId, text, { parse_mode: 'HTML', ...(replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}) });
   });
 
+  const engine = new RoundEngine({ transport: telegramTransport(bot.api), onFinish: rewardChatGame });
+
   bot.use(async (ctx, next) => {
-    if (ctx.from && !ctx.from.is_bot) await upsertUser(ctx.from).catch(() => {});
+    if (ctx.from && !ctx.from.is_bot) {
+      const res = await upsertUser(ctx.from).catch(() => null);
+      // Bloklangan foydalanuvchi: bot uni e'tiborsiz qoldiradi (adminlar bundan mustasno)
+      if (res?.user.isBanned && !isAdmin(ctx.from.id)) {
+        if (ctx.callbackQuery) await ctx.answerCallbackQuery({ text: '🚫 Siz bloklangansiz', show_alert: true }).catch(() => {});
+        return;
+      }
+    }
     await trackGroup(ctx).catch(() => {});
     await next();
   });
@@ -70,18 +82,10 @@ export function createBot() {
     if (ctx.chat.type === 'private') kb.webApp('🎮 O\'ynash', env.WEBAPP_URL);
     else kb.url('🎮 O\'ynash', link({ kind: 'none' }));
     kb.row().url('➕ Guruhga qo\'shish', `https://t.me/${env.BOT_USERNAME}?startgroup=play`);
-    await ctx.reply(
-      `Assalomu alaykum, <b>${esc(ctx.from.first_name)}</b>! 👋\n\n` +
-      `<b>Bilimdon Arena</b> — guruhingiz bilan bellashadigan intellektual o'yinlar platformasi.\n\n` +
-      `🧠 Guruhda: /quiz, /bayroq, /soz, /maqol\n♟️ Mini App'da: /shaxmat, /xo\n🏆 Reyting: /reyting, /liga\n` +
-      `📅 Kunlik so'z: /kunlik\n⭐ Premium va tangalar: /premium`,
-      { parse_mode: 'HTML', reply_markup: kb },
-    );
+    await ctx.reply(START_TEXT(esc(ctx.from.first_name)), { parse_mode: 'HTML', reply_markup: kb });
   });
 
-  bot.command('help', (ctx) => ctx.reply(
-    'Buyruqlar:\n/quiz [tarix|matematika|geografiya] — viktorina\n/bayroq — bayroq top\n/soz yoki /soz_oyini — so\'z o\'yini\n/maqol — maqolni davom ettir\n/shaxmat, /xo — Mini App\'da duel\n/reyting — guruh MVP\n/liga — Guruhlar ligasi\n/stop — o\'yinni to\'xtatish (admin)',
-  ));
+  bot.command('help', (ctx) => ctx.reply(HELP_TEXT, { parse_mode: 'HTML' }));
 
   bot.callbackQuery('sub:check', async (ctx) => {
     const res = await checkSubscription(ctx.api, ctx.from.id, { force: true, isTgPremium: ctx.from.is_premium });
@@ -93,35 +97,22 @@ export function createBot() {
     }
   });
 
-  // ───────── Chatdagi tezkor o'yinlar ─────────
-  const startQuick = async (ctx: Context, slug: string, rounds: ReturnType<typeof quizRounds>, limitMs = 10_000) => {
-    if (!ctx.chat) return;
-    if (!(await gate(ctx))) return;
-    if (isChatBusy(ctx.chat.id)) return void ctx.reply('⏳ Bu chatda o\'yin ketmoqda. Tugashini kuting yoki /stop.');
-    await startChatGame(ctx.api, ctx.chat.id, slug, rounds, limitMs);
+  // ───────── Guruh chatidagi raundli o'yinlar (games/*) ─────────
+  const startChatGame = async (ctx: Context, game: ChatGame) => {
+    if (!ctx.chat || !(await gate(ctx))) return;
+    if (engine.isBusy(ctx.chat.id)) return void ctx.reply("⏳ Bu chatda o'yin ketmoqda. Tugashini kuting yoki /stop.");
+    try {
+      const spec = await game.build({ chatId: ctx.chat.id, arg: typeof ctx.match === 'string' ? ctx.match : '' });
+      await engine.start(ctx.chat.id, spec);
+    } catch (e) {
+      if (e instanceof UserError) return void ctx.reply(e.message);
+      throw e;
+    }
   };
-
-  bot.command('quiz', (ctx) => {
-    const arg = (ctx.match || 'aralash').toLowerCase().trim() as QuizSubject;
-    const subject: QuizSubject = ['tarix', 'matematika', 'geografiya'].includes(arg) ? arg : 'aralash';
-    return startQuick(ctx, 'quiz', quizRounds(subject, 5), subject === 'matematika' ? 8_000 : 12_000);
-  });
-  bot.command('bayroq', (ctx) => startQuick(ctx, 'bayroq', flagRounds(5), 10_000));
-  bot.command('maqol', (ctx) => startQuick(ctx, 'maqol', maqolRounds(5), 12_000));
-  bot.command(['soz', 'soz_oyini'], (ctx) => startQuick(ctx, 'soz', scrambleRounds(5), 25_000));
-  // Telegram buyruqlarida "-" bo'lmaydi: "/soz-oyini" yozilsa Telegram faqat "/soz"ni buyruq deb ajratadi — baribir ishlaydi.
-
-  // UGC: /mytest <kod> — foydalanuvchi yaratgan yopiq test
-  bot.command('mytest', async (ctx) => {
-    const code = ctx.match.trim();
-    if (!code || !ctx.chat) return void ctx.reply('Foydalanish: /mytest <kod>. Test Mini App\'da yaratiladi.');
-    const quiz = await db.query.quizzes.findFirst({ where: eq(schema.quizzes.inviteCode, code) });
-    if (!quiz) return void ctx.reply('Test topilmadi.');
-    const link = await db.query.userCustomQuizzes.findFirst({ where: eq(schema.userCustomQuizzes.quizId, quiz.id) });
-    if (link?.allowedChatId && link.allowedChatId !== ctx.chat.id) return void ctx.reply('🔒 Bu test boshqa guruh uchun yaratilgan.');
-    const qs = await db.select().from(schema.questions).where(eq(schema.questions.quizId, quiz.id));
-    await startQuick(ctx, 'ugc', qs.map((q) => ({ kind: 'mc' as const, text: esc(q.text), options: q.options, correct: q.correctIndex })), quiz.timeLimitSec * 1000);
-  });
+  for (const game of CHAT_GAMES) {
+    const commands = getGame(game.slug)?.commands ?? [];
+    if (commands.length) bot.command(commands, (ctx) => startChatGame(ctx, game));
+  }
 
   bot.command('stop', async (ctx) => {
     if (!ctx.chat || !ctx.from) return;
@@ -129,16 +120,16 @@ export function createBot() {
       const m = await ctx.getChatMember(ctx.from.id);
       if (!['creator', 'administrator'].includes(m.status) && !isAdmin(ctx.from.id)) return void ctx.reply('Faqat guruh adminlari to\'xtata oladi.');
     }
-    await ctx.reply(stopChatGame(ctx.chat.id) ? '⏹ O\'yin to\'xtatildi.' : 'Faol o\'yin yo\'q.');
+    await ctx.reply(engine.stop(ctx.chat.id) ? "⏹ O'yin to'xtatildi." : "Faol o'yin yo'q.");
   });
 
-  bot.callbackQuery(/^cg:/, async (ctx) => {
-    if (!ctx.chat) return ctx.answerCallbackQuery();
+  bot.callbackQuery(/^q:/, async (ctx) => {
+    if (!ctx.chat || ctx.callbackQuery.data === 'q:x') return ctx.answerCallbackQuery({ text: '⌛ Bu savol yakunlangan' });
     if ((await getSetting('subscription')).checkInGroups) {
       const res = await checkSubscription(ctx.api, ctx.from.id, { isTgPremium: ctx.from.is_premium });
       if (!res.ok) return ctx.answerCallbackQuery({ text: `Avval obuna bo'ling: ${res.missing.map((m) => m.title).join(', ')}. Botga /start yozing.`, show_alert: true });
     }
-    const text = await handleChatAnswerCallback(ctx.chat.id, ctx.from, ctx.callbackQuery.data);
+    const text = engine.answerChoice(ctx.chat.id, ctx.from, ctx.callbackQuery.data);
     await ctx.answerCallbackQuery(text ? { text } : undefined);
   });
 
@@ -161,10 +152,9 @@ export function createBot() {
   bot.command('shaxmat', (ctx) => startMiniAppGame(ctx, 'shaxmat'));
   bot.command('xo', (ctx) => startMiniAppGame(ctx, 'xo'));
 
-  // Rejadagi o'yinlar (modul hali yozilmagan) — chiroyli javob
-  for (const g of ['shashka', 'ludo', 'uno', 'quoridor', 'jumanji', 'karta', 'sprint', 'viloyat', 'emoji']) {
-    bot.command(g, (ctx) => ctx.reply(`${findGameByCommand(g)?.emoji ?? '🎮'} ${findGameByCommand(g)?.title ?? g} — tez kunda! Hozircha /quiz, /bayroq, /soz, /shaxmat yoki /xo o'ynang.`));
-  }
+  bot.command('bolta', (ctx) => ctx.reply("🪓 <b>Bolta</b> — chinorni kesing, shoxlardan va chaqmoqdan qoching! Eng yaxshi natija reytingga yoziladi.", {
+    parse_mode: 'HTML', reply_markup: new InlineKeyboard().url("🪓 O'ynash", link({ kind: 'game', slug: 'bolta' })),
+  }));
 
   bot.command('kunlik', (ctx) => ctx.reply('📅 Bugungi 5 harfli so\'z sizni kutmoqda!', {
     reply_markup: new InlineKeyboard().url('🔤 Kunlik so\'zni ochish', link({ kind: 'daily' })),
@@ -255,7 +245,7 @@ export function createBot() {
     if (isGroup(ctx) && ctx.chat) {
       await db.update(schema.groups).set({ isActive: st !== 'left' && st !== 'kicked' }).where(eq(schema.groups.id, ctx.chat.id));
       if (st === 'member' || st === 'administrator') {
-        await ctx.reply('Salom! 👋 Men guruhingizda viktorina va o\'yinlar o\'tkazaman.\nBoshlash: /quiz, /bayroq, /soz, /shaxmat, /xo\nGuruhingiz endi <b>Guruhlar ligasi</b>da qatnashadi 🏆', { parse_mode: 'HTML' }).catch(() => {});
+        await ctx.reply("Salom! 👋 Men guruhingizda viktorina va o'yinlar o'tkazaman.\nBoshlash: /quiz, /bayroq, /matematika, /soz, /shaxmat, /xo\nGuruhingiz endi <b>Guruhlar ligasi</b>da qatnashadi 🏆", { parse_mode: 'HTML' }).catch(() => {});
       }
     }
   });
@@ -263,7 +253,7 @@ export function createBot() {
   // Guruhdagi matnli javoblar (so'z o'yini)
   bot.on('message:text', async (ctx, next) => {
     if (isGroup(ctx) && !ctx.message.text.startsWith('/')) {
-      await handleChatTextAnswer(ctx.api, ctx.chat.id, ctx.from, ctx.message.text);
+      await engine.answerText(ctx.chat.id, ctx.from, ctx.message.text);
     }
     await next();
   });
@@ -274,16 +264,5 @@ export function createBot() {
 
 /** BotFather'dagi buyruqlar menyusi */
 export async function setBotCommands(bot: Bot) {
-  await bot.api.setMyCommands([
-    { command: 'quiz', description: 'Viktorina (tarix, matematika, geografiya)' },
-    { command: 'bayroq', description: 'Bayroqni top' },
-    { command: 'soz', description: 'So\'z o\'yini' },
-    { command: 'maqol', description: 'Maqolni davom ettir' },
-    { command: 'shaxmat', description: 'Shaxmat dueli (Mini App)' },
-    { command: 'xo', description: 'X-O dueli (Mini App)' },
-    { command: 'reyting', description: 'Guruh reytingi' },
-    { command: 'liga', description: 'Guruhlar ligasi' },
-    { command: 'kunlik', description: 'Kunlik so\'z' },
-    { command: 'stop', description: 'O\'yinni to\'xtatish' },
-  ]);
+  await bot.api.setMyCommands(BOT_COMMANDS);
 }

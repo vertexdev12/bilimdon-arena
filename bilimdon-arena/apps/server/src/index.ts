@@ -10,6 +10,7 @@ import { registerWs } from './realtime/ws';
 import { rooms } from './realtime/rooms';
 import { cancelStaleSessions } from './modules/sessions';
 import { createBot, setBotCommands } from './bot/bot';
+import { notifyMatchStarted } from './modules/invites';
 
 async function main() {
   await runMigrations();
@@ -41,6 +42,7 @@ async function main() {
       void bot.start({ allowed_updates: ['message', 'callback_query', 'pre_checkout_query', 'my_chat_member'], onStart: (me) => app.log.info(`🤖 @${me.username} polling rejimida`) });
     }
     await setBotCommands(bot).catch((e) => app.log.warn(e, 'setMyCommands'));
+    rooms.onMatchStarted = (info) => notifyMatchStarted(bot.api, info);
   } else {
     app.log.warn('BOT_TOKEN yo\'q — bot o\'chirilgan, faqat API/WS ishlaydi (dev)');
   }

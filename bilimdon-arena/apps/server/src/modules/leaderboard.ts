@@ -12,7 +12,8 @@ export function weekKey(d = new Date()): string {
   return `${date.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
 }
 
-type Scope = 'global' | 'weekly' | 'game' | 'group' | 'group_league';
+/** game_best — arkada o'yinlaridagi eng yaxshi natija (yig'ilmaydi, faqat rekord yangilanadi) */
+type Scope = 'global' | 'weekly' | 'game' | 'game_best' | 'group' | 'group_league';
 
 async function bump(scope: Scope, period: string, subjectId: number, score: number, gameSlug = '', groupId = 0) {
   await db.insert(schema.leaderboards).values({ scope, period, gameSlug, groupId, subjectId, score })
@@ -43,8 +44,23 @@ export async function addPoints(p: { userId: number; points: number; gameSlug: s
   }
 }
 
+/** Arkada rekordi: yangi natija eskisidan yaxshi bo'lsa yoziladi. true — yangi rekord. */
+export async function submitBest(userId: number, gameSlug: string, score: number): Promise<{ best: number; isRecord: boolean }> {
+  const prev = await db.query.leaderboards.findFirst({ where: and(
+    eq(schema.leaderboards.scope, 'game_best'), eq(schema.leaderboards.period, 'all'), eq(schema.leaderboards.gameSlug, gameSlug),
+    eq(schema.leaderboards.groupId, 0), eq(schema.leaderboards.subjectId, userId),
+  ) });
+  if (score <= 0) return { best: prev?.score ?? 0, isRecord: false };
+  await db.insert(schema.leaderboards).values({ scope: 'game_best', period: 'all', gameSlug, groupId: 0, subjectId: userId, score })
+    .onConflictDoUpdate({
+      target: [schema.leaderboards.scope, schema.leaderboards.period, schema.leaderboards.gameSlug, schema.leaderboards.groupId, schema.leaderboards.subjectId],
+      set: { score: sql`greatest(${schema.leaderboards.score}, ${score})`, updatedAt: new Date() },
+    });
+  return { best: Math.max(prev?.score ?? 0, score), isRecord: score > (prev?.score ?? 0) };
+}
+
 export async function top(opts: { scope: Scope; period?: string; gameSlug?: string; groupId?: number; limit?: number }) {
-  const period = opts.period ?? (opts.scope === 'global' || opts.scope === 'game' ? 'all' : weekKey());
+  const period = opts.period ?? (['global', 'game', 'game_best'].includes(opts.scope) ? 'all' : weekKey());
   const rows = await db.select().from(schema.leaderboards).where(and(
     eq(schema.leaderboards.scope, opts.scope),
     eq(schema.leaderboards.period, period),

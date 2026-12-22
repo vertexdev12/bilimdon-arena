@@ -69,8 +69,15 @@ describe('integratsiya', () => {
     const ws = { readyState: 1, send: (s: string) => sent.push(s) } as never;
     const a = { ws, userId: 10, name: 'Ali' };
     const b = { ws, userId: 11, name: 'Vali' };
+    const started: unknown[] = [];
+    m.rooms.rooms.onMatchStarted = async (info) => { started.push(info); };
+    await m.users.upsertUser({ id: 12, first_name: 'Sardor' });
+    await m.rooms.rooms.join(b, id); // yaratuvchi (Ali) allaqachon 1-o'rinda — Vali raqib bo'ladi
+    await m.rooms.rooms.join({ ws, userId: 12, name: 'Sardor' }, id); // uchinchisi — kuzatuvchi
     await m.rooms.rooms.join(a, id);
-    await m.rooms.rooms.join(b, id);
+    expect(started).toHaveLength(1);
+    expect((started[0] as { players: { userId: number }[] }).players.map((p) => p.userId)).toEqual([10, 11]);
+    await expect(m.rooms.rooms.move(12, id, { cell: 0 })).rejects.toThrow(/kuzatuvchi/);
     await expect(m.rooms.rooms.move(11, id, { cell: 0 })).rejects.toThrow(/navbat/);
     for (const [u, c] of [[10, 0], [11, 3], [10, 1], [11, 4], [10, 2]] as const) await m.rooms.rooms.move(u, id, { cell: c });
     const s = await m.sessions.getSession(id);

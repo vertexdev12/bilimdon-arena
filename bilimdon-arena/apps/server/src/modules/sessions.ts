@@ -17,6 +17,8 @@ export async function createSession(opts: { gameSlug: string; creatorId: number;
     id, gameSlug: opts.gameSlug, chatId: opts.chatId ?? null, createdBy: opts.creatorId,
     tournamentId: opts.tournamentId, status: 'waiting', state,
   });
+  // Yaratuvchi darhol 1-o'rinni egallaydi: havolani bosgan birinchi odam — raqib, qolganlar kuzatuvchi
+  await db.insert(schema.sessionPlayers).values({ sessionId: id, userId: opts.creatorId, seat: 0 }).onConflictDoNothing();
   if (opts.gameSlug === 'shaxmat') {
     const s = state as { fen: string; clocksMs: [number, number] };
     await db.insert(schema.chessGames).values({ sessionId: id, fen: s.fen, whiteMs: s.clocksMs[0], blackMs: s.clocksMs[1] });

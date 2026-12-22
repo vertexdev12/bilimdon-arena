@@ -5,7 +5,7 @@ import { haptic, openLink } from '../lib/telegram';
 import type { Overlay } from '../App';
 
 type Filter = 'all' | 'fav' | 'quiz';
-const CATS: Record<GameDef['category'], string> = { intellect: 'Intellektual', board: 'Stol va strategiya', arcade: 'Arkada va sport' };
+const CATS: Record<GameDef['category'], string> = { intellect: 'Intellektual', board: 'Duel (2 kishi)', arcade: 'Arkada' };
 const BOT = (import.meta.env.VITE_BOT_USERNAME as string) || 'BilimdonArenaBot';
 
 export function Games({ favorites, open }: { favorites: string[]; open: (o: Overlay) => void }) {
@@ -21,8 +21,8 @@ export function Games({ favorites, open }: { favorites: string[]; open: (o: Over
     if (r) setFavs(r.favoriteGames);
   };
   const play = (g: GameDef) => {
-    if (g.status === 'planned') return;
     if (g.slug === 'soz') return open({ kind: 'daily' });
+    if (g.slug === 'bolta') return open({ kind: 'bolta' });
     if (g.surface === 'miniapp') return open({ kind: 'duel', gameSlug: g.slug });
     setHint(g);
   };
@@ -45,11 +45,12 @@ export function Games({ favorites, open }: { favorites: string[]; open: (o: Over
             <ul className="list">
               {items.map((g) => (
                 <li key={g.slug} className={`row game ${g.status}`}>
-                  <button className="game-main" onClick={() => play(g)} disabled={g.status === 'planned'}>
+                  <button className="game-main" onClick={() => play(g)}>
                     <span className="emoji">{g.emoji}</span>
                     <span className="grow">
                       <span className="gtitle">{g.title}</span>
-                      <span className="muted">{g.status === 'planned' ? 'Tez kunda' : g.surface === 'chat' ? `Guruhda: /${g.commands[0]}` : g.surface === 'hybrid' ? `Guruhda va shu yerda` : 'Mini App duel'}</span>
+                      <span className="muted">{g.description}</span>
+                      <span className="where">{g.slug === 'bolta' ? "Shu yerda o'ynash" : g.surface === 'chat' ? `Guruhda: /${g.commands[0]}` : g.surface === 'hybrid' ? `Guruhda /${g.commands[0]} yoki shu yerda` : `Duel: /${g.commands[0]} yoki shu yerda`}</span>
                     </span>
                   </button>
                   <button className={favs.includes(g.slug) ? 'star on' : 'star'} aria-label={favs.includes(g.slug) ? 'Sevimlilardan olish' : "Sevimlilarga qo'shish"} onClick={() => toggleFav(g.slug)}>★</button>
@@ -63,7 +64,13 @@ export function Games({ favorites, open }: { favorites: string[]; open: (o: Over
         <div className="sheet" role="dialog" aria-label={hint.title} onClick={() => setHint(null)}>
           <div className="sheet-body" onClick={(e) => e.stopPropagation()}>
             <h2>{hint.emoji} {hint.title}</h2>
-            <p>Bu o'yin guruh chatining o'zida o'tadi. Botni guruhga qo'shing va <b>/{hint.commands[0]}</b> deb yozing.</p>
+            <p>{hint.description}</p>
+            <ol className="steps">
+              <li>Botni guruhga qo'shing.</li>
+              <li>Guruhda <b>/{hint.commands[0]}</b> deb yozing.</li>
+              <li>Savol ostidagi 4 variantdan birini bosing — vaqt tugagach kim topgani ko'rinadi.</li>
+              <li>10 raunddan keyin 🥇🥈🥉 e'lon qilinadi, ballar reytingga qo'shiladi.</li>
+            </ol>
             <button className="btn primary wide" onClick={() => openLink(`https://t.me/${BOT}?startgroup=play`)}>Botni guruhga qo'shish</button>
             <button className="btn ghost wide" onClick={() => setHint(null)}>Yopish</button>
           </div>
