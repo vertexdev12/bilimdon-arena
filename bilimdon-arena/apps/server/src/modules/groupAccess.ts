@@ -1,42 +1,79 @@
 /**
- * Guruh obunasi: admin yoqsa, guruhda o'yin boshlash uchun oylik Stars to'lovi kerak.
- * Istalgan guruh a'zosi to'lashi mumkin. Admin ba'zi guruhlarga bepul kirish beradi (isFree).
+ * Botni guruhda ishlatish (admin yoqsa):
+ *  - foydalanuvchi O'Z guruhi uchun litsenziya oladi: oylik Stars obunasi YOKI kunlik tanga (har kuni 00:00 da yechiladi);
+ *  - to'lagach botni guruhiga qo'shib admin qiladi — litsenziya shu guruhga ulanadi;
+ *  - tanga yetmasa yoki Stars obunasi tugasa bot o'sha guruhda o'yin boshlamaydi.
+ * Admin ba'zi guruhlarni bepul qiladi (isFree), yangi guruhlarga sinov kunlari beriladi.
  */
-import { eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Api } from 'grammy';
+import { dailyKey } from '@bilimdon/shared';
 import { db, schema } from '../db/client';
+import { changeCoins, InsufficientCoinsError } from './coins';
 import { getSetting } from './settings';
+
+type License = typeof schema.groupLicenses.$inferSelect;
 
 export interface GroupAccess {
   ok: boolean;
-  /** free — admin bergan; paid — to'langan; trial — sinov; off — obuna talab qilinmaydi */
+  /** off — talab qilinmaydi; free — admin bergan; paid — litsenziya/obuna faol; trial — sinov; expired — to'lov kerak */
   kind: 'off' | 'free' | 'paid' | 'trial' | 'expired';
   until: Date | null;
+  /** oylik Stars narxi */
   price: number;
+  /** kunlik tanga narxi */
+  dailyCoins: number;
+  plan?: 'stars' | 'coins' | 'legacy';
+  ownerId?: number;
 }
+
+export class LicenseError extends Error { statusCode = 400; }
+const fail = (m: string): never => { throw new LicenseError(m); };
 
 const cache = new Map<number, { v: GroupAccess; at: number }>();
 const TTL = 60_000;
 export const invalidateGroupAccess = (chatId: number) => { cache.delete(chatId); };
 
+/** Toshkent vaqti bilan keyingi 00:00 */
+export function nextMidnight(now = new Date()): Date {
+  return new Date(Date.parse(`${dailyKey(now)}T00:00:00+05:00`) + 86400_000);
+}
+
+/** Litsenziya hozir faolmi va qachongacha */
+export function licenseState(l: Pick<License, 'plan' | 'paidUntil' | 'paidDay'>, now = new Date()): { active: boolean; until: Date | null } {
+  if (l.plan === 'coins') {
+    const active = l.paidDay === dailyKey(now);
+    return { active, until: active ? nextMidnight(now) : null };
+  }
+  const active = !!l.paidUntil && l.paidUntil.getTime() > now.getTime();
+  return { active, until: l.paidUntil ?? null };
+}
+
 export async function groupAccess(chatId: number): Promise<GroupAccess> {
   const cfg = await getSetting('groupAccess');
-  if (!cfg.enabled) return { ok: true, kind: 'off', until: null, price: cfg.monthlyStars };
+  const base = { price: cfg.monthlyStars, dailyCoins: cfg.dailyCoins };
+  if (!cfg.enabled) return { ok: true, kind: 'off', until: null, ...base };
+  const now = new Date();
   const c = cache.get(chatId);
-  if (c && Date.now() - c.at < TTL) return c.v;
-  const g = await db.query.groups.findFirst({ where: eq(schema.groups.id, chatId) });
-  const now = Date.now();
+  // kesh yarim tundan o'tib ketmasin (tanga litsenziyasi 00:00 da tugaydi)
+  if (c && now.getTime() - c.at < TTL && dailyKey(new Date(c.at)) === dailyKey(now)) return c.v;
+  const [g, lic] = await Promise.all([
+    db.query.groups.findFirst({ where: eq(schema.groups.id, chatId) }),
+    db.query.groupLicenses.findFirst({ where: eq(schema.groupLicenses.groupId, chatId) }),
+  ]);
   let v: GroupAccess;
-  if (g?.isFree) v = { ok: true, kind: 'free', until: null, price: cfg.monthlyStars };
-  else if (g?.paidUntil && g.paidUntil.getTime() > now) v = { ok: true, kind: 'paid', until: g.paidUntil, price: cfg.monthlyStars };
+  const ls = lic ? licenseState(lic, now) : null;
+  if (g?.isFree) v = { ok: true, kind: 'free', until: null, ...base };
+  else if (lic && ls?.active) v = { ok: true, kind: 'paid', until: ls.until, plan: lic.plan as 'stars' | 'coins', ownerId: lic.ownerId, ...base };
+  else if (g?.paidUntil && g.paidUntil > now) v = { ok: true, kind: 'paid', until: g.paidUntil, plan: 'legacy', ...base };
   else {
-    const trialEnd = new Date((g?.createdAt?.getTime() ?? now) + cfg.trialDays * 86400_000);
-    v = trialEnd.getTime() > now
-      ? { ok: true, kind: 'trial', until: trialEnd, price: cfg.monthlyStars }
-      : { ok: false, kind: 'expired', until: g?.paidUntil ?? trialEnd, price: cfg.monthlyStars };
+    const trialEnd = new Date((g?.createdAt?.getTime() ?? now.getTime()) + cfg.trialDays * 86400_000);
+    v = trialEnd > now
+      ? { ok: true, kind: 'trial', until: trialEnd, ...base }
+      : { ok: false, kind: 'expired', until: ls?.until ?? g?.paidUntil ?? trialEnd, plan: lic?.plan as 'stars' | 'coins' | undefined, ownerId: lic?.ownerId, ...base };
   }
   if (cache.size > 20_000) cache.clear();
-  cache.set(chatId, { v, at: now });
+  cache.set(chatId, { v, at: now.getTime() });
   return v;
 }
 
@@ -45,7 +82,7 @@ export async function setGroupFree(chatId: number, isFree: boolean, title = 'Gur
   invalidateGroupAccess(chatId);
 }
 
-/** To'lov yoki admin: guruh obunasini `days` kunga uzaytiradi */
+/** Admin: guruhga `days` kun qo'shadi */
 export async function extendGroup(chatId: number, days: number) {
   const [g] = await db.update(schema.groups).set({
     paidUntil: sql`greatest(coalesce(${schema.groups.paidUntil}, now()), now()) + (${days} || ' days')::interval`,
@@ -54,17 +91,209 @@ export async function extendGroup(chatId: number, days: number) {
   return g ?? null;
 }
 
+/** Eski to'lov turi (guruh a'zosi to'lagan) — avvalgi obunalar yangilanishi uchun saqlanadi */
 export const GROUP_SKU = 'group_month';
+/** Litsenziya to'lovi: payload glic:<ownerId>:<licenseId> */
+export const LICENSE_SKU = 'glic';
 
-/** Guruh obunasi uchun Stars havolasi (oylik avtomatik yangilanadigan obuna) */
-export async function createGroupInvoiceLink(api: Api, buyerId: number, chatId: number) {
-  const g = await db.query.groups.findFirst({ where: eq(schema.groups.id, chatId) });
-  if (!g) throw new Error('Guruh topilmadi — avval botni guruhga qo\'shing');
+// ───────── Litsenziyalar ─────────
+
+export interface LicenseView {
+  id: number; plan: 'stars' | 'coins'; active: boolean; until: Date | null; autoRenew: boolean;
+  /** keyingi to'lov: stars — obuna yangilanadigan sana; coins — keyingi 00:00 (avtomatik yechish yoqilgan bo'lsa) */
+  nextPayment: Date | null;
+  group: { id: number; title: string } | null;
+}
+
+export async function myLicenses(ownerId: number): Promise<LicenseView[]> {
+  const rows = await db.select({ l: schema.groupLicenses, title: schema.groups.title })
+    .from(schema.groupLicenses).leftJoin(schema.groups, eq(schema.groups.id, schema.groupLicenses.groupId))
+    .where(eq(schema.groupLicenses.ownerId, ownerId)).orderBy(desc(schema.groupLicenses.id)).limit(20);
+  return rows
+    .filter(({ l }) => l.paidUntil || l.paidDay) // hech qachon to'lanmagan qoralamalar ko'rsatilmaydi
+    .map(({ l, title }) => {
+      const st = licenseState(l);
+      return {
+        id: l.id, plan: l.plan as 'stars' | 'coins', active: st.active, until: st.until, autoRenew: l.autoRenew,
+        nextPayment: !st.active ? null : l.plan === 'coins' ? (l.autoRenew ? st.until : null) : st.until,
+        group: l.groupId ? { id: l.groupId, title: title ?? 'Guruh' } : null,
+      };
+    });
+}
+
+export const getLicense = (id: number) => db.query.groupLicenses.findFirst({ where: eq(schema.groupLicenses.id, id) });
+
+/**
+ * To'lov uchun litsenziya: mavjudini (o'ziniki) yoki yangi qoralama.
+ * groupId berilsa — shu guruhga (guruhda boshqa egasining faol litsenziyasi bo'lmasa).
+ */
+async function licenseFor(ownerId: number, opts: { licenseId?: number; groupId?: number }, plan: 'stars' | 'coins'): Promise<License> {
+  if (opts.licenseId) {
+    const l = await getLicense(opts.licenseId);
+    if (!l || l.ownerId !== ownerId) return fail('Litsenziya topilmadi');
+    return l;
+  }
+  if (opts.groupId) {
+    const g = await db.query.groups.findFirst({ where: eq(schema.groups.id, opts.groupId) });
+    if (!g) fail("Guruh topilmadi — avval botni guruhga qo'shing");
+    const cur = await db.query.groupLicenses.findFirst({ where: eq(schema.groupLicenses.groupId, opts.groupId) });
+    if (cur) {
+      if (cur.ownerId === ownerId) return cur;
+      if (licenseState(cur).active) fail('Bu guruhda bot boshqa foydalanuvchi tomonidan allaqachon yoqilgan');
+      // muddati o'tgan begona litsenziya guruhdan ajratiladi
+      await db.update(schema.groupLicenses).set({ groupId: null }).where(eq(schema.groupLicenses.id, cur.id));
+    }
+    const [l] = await db.insert(schema.groupLicenses).values({ ownerId, groupId: opts.groupId, plan }).returning();
+    return l!;
+  }
+  // guruhsiz: to'lanmagan qoralamani qayta ishlatamiz (ko'p bosilsa ko'p qator yaratilmasin)
+  const draft = await db.query.groupLicenses.findFirst({
+    where: and(eq(schema.groupLicenses.ownerId, ownerId), isNull(schema.groupLicenses.groupId), isNull(schema.groupLicenses.paidUntil), isNull(schema.groupLicenses.paidDay)),
+  });
+  if (draft) return draft;
+  const [l] = await db.insert(schema.groupLicenses).values({ ownerId, plan }).returning();
+  return l!;
+}
+
+/** Oylik Stars obunasi havolasi (har oy avtomatik yangilanadi) */
+export async function createLicenseInvoiceLink(api: Api, ownerId: number, opts: { licenseId?: number; groupId?: number }) {
   const { monthlyStars } = await getSetting('groupAccess');
+  const l = await licenseFor(ownerId, opts, 'stars');
+  if (l.plan === 'coins' && licenseState(l).active && l.autoRenew) fail("Bu litsenziya tanga bilan to'lanyapti. Avval kunlik yechishni to'xtating.");
   return api.createInvoiceLink(
-    `Guruh obunasi: ${g.title}`.slice(0, 32), `«${g.title}» guruhida 30 kun cheksiz o'yinlar`.slice(0, 255),
-    `${GROUP_SKU}:${buyerId}:${chatId}`, '', 'XTR', [{ label: '30 kun', amount: monthlyStars }], { subscription_period: 2592000 },
+    'Botni guruhingizda ishlatish', "Barcha o'yinlar guruhingizda 30 kun. Har oy avtomatik yangilanadi, istalgan vaqtda bekor qilasiz.",
+    `${LICENSE_SKU}:${ownerId}:${l.id}`, '', 'XTR', [{ label: '30 kun', amount: monthlyStars }], { subscription_period: 2592000 },
   );
 }
 
+export async function validateLicensePurchase(ownerId: number, licenseId: number, amount: number): Promise<string | null> {
+  const l = await getLicense(licenseId);
+  if (!l || l.ownerId !== ownerId) return 'Litsenziya topilmadi';
+  const { monthlyStars } = await getSetting('groupAccess');
+  return monthlyStars === amount ? null : "Narx o'zgargan, qaytadan urinib ko'ring";
+}
+
+/** Stars to'lovi (birinchi va har oylik yangilanish): +30 kun */
+export async function fulfillLicensePurchase(licenseId: number) {
+  const [l] = await db.update(schema.groupLicenses).set({
+    plan: 'stars', autoRenew: true, paidDay: null,
+    paidUntil: sql`greatest(coalesce(${schema.groupLicenses.paidUntil}, now()), now()) + interval '30 days'`,
+  }).where(eq(schema.groupLicenses.id, licenseId)).returning();
+  if (l?.groupId) invalidateGroupAccess(l.groupId);
+  return l ?? null;
+}
+
+/** Kunlik tanga rejasini yoqish: bugungi kun darhol yechiladi, keyin har kuni 00:00 da */
+export async function activateCoinsPlan(ownerId: number, opts: { licenseId?: number; groupId?: number }) {
+  const { dailyCoins } = await getSetting('groupAccess');
+  const l = await licenseFor(ownerId, opts, 'coins');
+  if (l.plan === 'stars' && licenseState(l).active) fail("Bu litsenziya Stars bilan to'langan — muddati tugagach tangaga o'tishingiz mumkin");
+  const day = dailyKey();
+  if (l.plan === 'coins' && l.paidDay === day) {
+    await db.update(schema.groupLicenses).set({ autoRenew: true }).where(eq(schema.groupLicenses.id, l.id));
+  } else {
+    try {
+      await changeCoins({ userId: ownerId, amount: -dailyCoins, reason: 'group_license', refType: 'license', refId: String(l.id), idempotencyKey: `glic:${l.id}:${day}` });
+    } catch (e) {
+      if (e instanceof InsufficientCoinsError) fail(`Tanga yetarli emas: kuniga ${dailyCoins} tanga kerak`);
+      throw e;
+    }
+    await db.update(schema.groupLicenses).set({ plan: 'coins', paidDay: day, paidUntil: null, autoRenew: true }).where(eq(schema.groupLicenses.id, l.id));
+  }
+  if (l.groupId) invalidateGroupAccess(l.groupId);
+  return (await getLicense(l.id))!;
+}
+
+/** Tanga rejasi: har kuni yechishni to'xtatish/qayta yoqish (to'langan kun oxirigacha ishlayveradi) */
+export async function setAutoRenew(ownerId: number, licenseId: number, on: boolean) {
+  const [l] = await db.update(schema.groupLicenses).set({ autoRenew: on })
+    .where(and(eq(schema.groupLicenses.id, licenseId), eq(schema.groupLicenses.ownerId, ownerId))).returning();
+  return l ?? fail('Litsenziya topilmadi');
+}
+
+/**
+ * Bot guruhga qo'shilganda: egasining guruhga ulanmagan faol litsenziyasi shu guruhga ulanadi.
+ * licenseId berilsa — aynan o'sha (startgroup=lic_<id> havolasi).
+ */
+export async function bindLicense(ownerId: number, groupId: number, licenseId?: number): Promise<License | null> {
+  const cur = await db.query.groupLicenses.findFirst({ where: eq(schema.groupLicenses.groupId, groupId) });
+  if (cur && licenseState(cur).active) return cur.ownerId === ownerId ? cur : null;
+  const candidates = await db.select().from(schema.groupLicenses).where(and(
+    eq(schema.groupLicenses.ownerId, ownerId), isNull(schema.groupLicenses.groupId),
+    licenseId ? eq(schema.groupLicenses.id, licenseId) : sql`true`,
+  )).orderBy(desc(schema.groupLicenses.id));
+  const l = candidates.find((x) => licenseState(x).active);
+  if (!l) return null;
+  if (cur) await db.update(schema.groupLicenses).set({ groupId: null }).where(eq(schema.groupLicenses.id, cur.id));
+  const [b] = await db.update(schema.groupLicenses).set({ groupId }).where(eq(schema.groupLicenses.id, l.id)).returning();
+  invalidateGroupAccess(groupId);
+  return b ?? null;
+}
+
+/** Litsenziyani boshqa guruhga ko'chirish uchun hozirgi guruhdan ajratish */
+export async function unbindLicense(ownerId: number, licenseId: number) {
+  const l = await getLicense(licenseId);
+  if (!l || l.ownerId !== ownerId) return fail('Litsenziya topilmadi');
+  await db.update(schema.groupLicenses).set({ groupId: null }).where(eq(schema.groupLicenses.id, licenseId));
+  if (l.groupId) invalidateGroupAccess(l.groupId);
+}
+
+/**
+ * Har kuni 00:00 (Toshkent): tanga rejasidagi litsenziyalardan kunlik to'lov yechiladi.
+ * Faqat kecha to'langanlar yangilanadi (uzoq to'lanmaganlar o'z-o'zidan yoqilmaydi). Idempotent.
+ */
+export async function chargeDailyLicenses(api?: Api, now = new Date()) {
+  const today = dailyKey(now);
+  const yesterday = dailyKey(new Date(now.getTime() - 86400_000));
+  const { dailyCoins } = await getSetting('groupAccess');
+  const due = await db.select({ l: schema.groupLicenses, title: schema.groups.title }).from(schema.groupLicenses)
+    .leftJoin(schema.groups, eq(schema.groups.id, schema.groupLicenses.groupId))
+    .where(and(eq(schema.groupLicenses.plan, 'coins'), eq(schema.groupLicenses.paidDay, yesterday)));
+  let charged = 0, stopped = 0;
+  for (const { l, title } of due) {
+    const where = title ? `«${title}» guruhida` : 'guruhingizda';
+    if (l.groupId) invalidateGroupAccess(l.groupId);
+    if (!l.autoRenew) {
+      stopped++;
+      await api?.sendMessage(l.ownerId, `⏹ ${where} bot to'xtatildi (kunlik to'lov o'chirilgan edi). Qayta yoqish: /guruhim`).catch(() => {});
+      continue;
+    }
+    try {
+      await changeCoins({ userId: l.ownerId, amount: -dailyCoins, reason: 'group_license', refType: 'license', refId: String(l.id), idempotencyKey: `glic:${l.id}:${today}` });
+      await db.update(schema.groupLicenses).set({ paidDay: today }).where(eq(schema.groupLicenses.id, l.id));
+      charged++;
+    } catch (e) {
+      if (!(e instanceof InsufficientCoinsError)) { console.error('[license charge]', l.id, e); continue; }
+      stopped++;
+      await api?.sendMessage(l.ownerId,
+        `⚠️ Tanga yetmadi: ${where} botni ishlatish uchun kuniga ${dailyCoins} tanga kerak. Bot shu guruhda to'xtatildi.\nTanga yig'ing yoki Stars bilan to'lang: /guruhim`).catch(() => {});
+      if (l.groupId) await api?.sendMessage(l.groupId, "🔒 Bot to'xtatildi: guruh egasining hisobida tanga tugadi. Egasi /guruhim orqali qayta yoqishi mumkin.").catch(() => {});
+    }
+  }
+  return { charged, stopped };
+}
+
+/** Har daqiqada chaqiriladi: kun almashganda (va server ishga tushganda) bir marta yechadi */
+let lastChargeDay = '';
+export async function dailyLicenseTick(api?: Api) {
+  const today = dailyKey();
+  if (today === lastChargeDay) return;
+  lastChargeDay = today;
+  try {
+    const r = await chargeDailyLicenses(api);
+    if (r.charged || r.stopped) console.log(`[license] ${today}: yechildi ${r.charged}, to'xtatildi ${r.stopped}`);
+  } catch (e) {
+    lastChargeDay = ''; // keyingi daqiqada qayta urinadi
+    throw e;
+  }
+}
+
+/** Admin ro'yxati uchun: guruhlarga ulangan litsenziyalar */
+export async function licensesByGroup(ids: number[]) {
+  if (!ids.length) return new Map<number, License>();
+  const rows = await db.select().from(schema.groupLicenses).where(inArray(schema.groupLicenses.groupId, ids));
+  return new Map(rows.map((r) => [r.groupId!, r]));
+}
+
 export const fmtDate = (d: Date) => d.toLocaleDateString('uz', { timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', year: 'numeric' });
+export const fmtDateTime = (d: Date) => `${fmtDate(d)}, ${d.toLocaleTimeString('uz', { timeZone: 'Asia/Tashkent', hour: '2-digit', minute: '2-digit', hour12: false })}`;

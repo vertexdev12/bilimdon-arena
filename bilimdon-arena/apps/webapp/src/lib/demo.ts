@@ -2,9 +2,9 @@
 import { splitUzLetters, DAILY_WORDS, dailyKey, dailyWordIndex, isValidGuessShape, normalizeUz, scoreGuess, GAMES, boltaReplay, type BoltaTap } from '@bilimdon/shared';
 
 const KEY = `bilimdon-demo-${dailyKey()}`;
-interface DemoState { guesses: string[]; coins: number; favs: string[]; owned: string[]; hints: number[]; frame: string | null; badge: string | null; skins: Record<string, string> }
+interface DemoState { guesses: string[]; coins: number; favs: string[]; owned: string[]; hints: number[]; frame: string | null; badge: string | null; skins: Record<string, string>; claimed: string[]; lic: boolean; log: { amount: number; reason: string; at: string }[] }
 const load = (): DemoState => ({
-  guesses: [], coins: 1750, favs: ['quiz', 'shaxmat'], owned: ['frame_gold', 'badge_brain', 'hint_daily'], hints: [], frame: 'frame_gold', badge: 'badge_brain', skins: {},
+  guesses: [], coins: 1750, favs: ['quiz', 'shaxmat'], owned: ['frame_gold', 'badge_brain', 'hint_daily'], hints: [], frame: 'frame_gold', badge: 'badge_brain', skins: {}, claimed: [], lic: false, log: [],
   ...(JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? {}),
 });
 /** Do'kon (server seed bilan bir xil) */
@@ -35,15 +35,35 @@ const demoTournaments = () => {
   const h = 3600_000, now = Date.now();
   return [
     { id: 1, title: 'Bayroq kubogi', gameSlug: 'bayroq', gameTitle: 'Bayroq', emoji: '🚩', startsAt: new Date(now - 2 * h).toISOString(), endsAt: new Date(now + 20 * h).toISOString(),
-      phase: 'running' as const, entryFeeStars: 25, prizes: [{ place: 1, coins: 2000, premiumDays: 30 }, { place: 2, coins: 1000 }, { place: 3, coins: 500 }],
-      sponsorName: null, mode: 'single' as const, players: 48, me: { joined: false, played: false, score: 0, place: null } },
+      phase: 'running' as const, entryFeeStars: 25, prizes: [{ place: 1, coins: 2000, premiumDays: 30, stars: 500 }, { place: 2, coins: 1000, stars: 200 }, { place: 3, coins: 500 }],
+      sponsorName: null, mode: 'single' as const, players: 48, maxAttempts: 5, me: { joined: true, played: true, score: 7, place: null, attempts: 1, allowedAttempts: 1 } },
     { id: 2, title: 'Bolta haftaligi', gameSlug: 'bolta', gameTitle: 'Bolta', emoji: '🪓', startsAt: new Date(now + 5 * h).toISOString(), endsAt: new Date(now + 7 * 24 * h).toISOString(),
       phase: 'upcoming' as const, entryFeeStars: 0, prizes: [{ place: 1, coins: 1000, premiumDays: 7 }], sponsorName: 'Kitob uyi', mode: 'best' as const, players: 12,
-      me: { joined: true, played: false, score: 0, place: null } },
+      maxAttempts: 5, me: { joined: true, played: false, score: 0, place: null, attempts: 0, allowedAttempts: 0 } },
   ];
 };
 const people = ['Dilnoza', 'Jasur', 'Malika', 'Sardor', 'Nodira', 'Bekzod', 'Shahzoda', 'Otabek', 'Gulnora', 'Aziz'];
 const groups = ['Fizmat 11-B', 'Samarqand bilimdonlari', 'IT Park rezidentlari', 'Navoiy kitobxonlari', 'Toshkent shaxmatchilari', 'Andijon olimpiadachilari'];
+
+function quests(s: DemoState) {
+  const solved = daily(s.guesses, s).solved;
+  return [
+    { id: 'play3', kind: 'daily' as const, title: "3 ta o'yin o'ynang", progress: 3, goal: 3, reward: 30 },
+    { id: 'daily_word', kind: 'daily' as const, title: "Kunlik so'zni toping", progress: solved ? 1 : 0, goal: 1, reward: 20 },
+    { id: 'ch_1', kind: 'channel' as const, title: "«Bilimdon yangiliklari» kanaliga obuna bo'ling", progress: 0, goal: 1, reward: 50, url: 'https://t.me/bilimdon_news' },
+  ].map((q) => ({ ...q, claimed: s.claimed.includes(q.id), progress: s.claimed.includes(q.id) ? q.goal : q.progress }));
+}
+function lic(s: DemoState) {
+  const add = 'https://t.me/BilimdonArenaBot?startgroup=lic_1&admin=delete_messages+pin_messages+invite_users';
+  const midnight = new Date(Date.parse(`${dailyKey()}T00:00:00+05:00`) + 86400_000).toISOString();
+  return {
+    enabled: true, monthlyStars: 100, dailyCoins: 100, trialDays: 3, addUrl: add.replace('lic_1', 'play'),
+    licenses: [
+      { id: 2, plan: 'stars', active: true, until: new Date(Date.now() + 21 * 86400_000).toISOString(), autoRenew: true, nextPayment: new Date(Date.now() + 21 * 86400_000).toISOString(), group: { id: -1002, title: 'Fizmat 11-B' }, addUrl: null },
+      ...(s.lic ? [{ id: 1, plan: 'coins', active: true, until: midnight, autoRenew: true, nextPayment: midnight, group: null, addUrl: add }] : []),
+    ],
+  };
+}
 
 function daily(guesses: string[], s: DemoState) {
   const answer = DAILY_WORDS[dailyWordIndex()]!;
@@ -76,10 +96,39 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
         return { online: 128, sessions: [
           { id: 'demo1', gameSlug: 'shaxmat', status: 'active', chatId: -1 }, { id: 'demo2', gameSlug: 'xo', status: 'waiting', chatId: -2 },
         ] };
-      case '/api/quests':
-        return { streakDays: 3, quests: [
-          { id: 'play3', title: "3 ta o'yin o'ynang", progress: 1, goal: 3, reward: 30 },
-          { id: 'daily_word', title: "Kunlik so'zni toping", progress: daily(s.guesses, s).solved ? 1 : 0, goal: 1, reward: 20 },
+      case '/api/quests': return { streakDays: 3, quests: quests(s) };
+      case '/api/quests/claim': {
+        const q = quests(s).find((x) => x.id === (opts.body as { id: string }).id);
+        if (!q) throw new Error('Vazifa topilmadi');
+        if (q.claimed) throw new Error('Mukofot allaqachon olingan');
+        if (q.kind === 'daily' && q.progress < q.goal) throw new Error('Vazifa hali bajarilmagan');
+        s.claimed.push(q.id); s.coins += q.reward; s.log.unshift({ amount: q.reward, reason: q.kind === 'channel' ? 'channel_task' : 'quest', at: new Date().toISOString() }); save(s);
+        return { coins: s.coins, quests: quests(s) };
+      }
+      case '/api/licenses': return { coins: s.coins, ...lic(s) };
+      case '/api/licenses/coins': {
+        if (s.coins < 100) throw new Error('Tanga yetarli emas: kuniga 100 tanga kerak');
+        if (!s.lic) { s.coins -= 100; s.lic = true; s.log.unshift({ amount: -100, reason: 'group_license', at: new Date().toISOString() }); save(s); }
+        return { coins: s.coins, ...lic(s) };
+      }
+      case '/api/licenses/stars': throw new Error("Stars to'lovi faqat Telegram ichida ishlaydi");
+      case '/api/history': {
+        const base = [
+          { amount: 30, reason: 'game_reward', h: 2 }, { amount: -800, reason: 'purchase', h: 20 }, { amount: 500, reason: 'stars_topup', h: 26 },
+          { amount: 100, reason: 'referral', h: 50 }, { amount: 1000, reason: 'tournament_prize', h: 90 },
+        ].map((x) => ({ amount: x.amount, reason: x.reason, at: new Date(Date.now() - x.h * 3600_000).toISOString() }));
+        let bal = s.coins;
+        const coins = [...s.log, ...base].map((c, i) => { const row = { id: 1000 - i, ...c, balanceAfter: bal, refType: null, refId: null }; bal -= c.amount; return row; });
+        return { balance: s.coins, earned: coins.filter((c) => c.amount > 0).reduce((a, c) => a + c.amount, 0), spent: -coins.filter((c) => c.amount < 0).reduce((a, c) => a + c.amount, 0), starsSpent: 175, hasMore: false, coins,
+          stars: [{ id: 2, stars: 25, product: 'tour_1', status: 'paid', recurring: false, at: new Date(Date.now() - 5 * 3600_000).toISOString() },
+            { id: 1, stars: 150, product: 'coins_1200', status: 'paid', recurring: false, at: new Date(Date.now() - 26 * 3600_000).toISOString() }] };
+      }
+      case '/api/admin/tasks':
+        return { tasks: [{ id: 1, title: "«Bilimdon yangiliklari» kanaliga obuna bo'ling", url: 'https://t.me/bilimdon_news', rewardCoins: 50, isActive: true, claims: 1284 }] };
+      case '/api/admin/star-prizes':
+        return { prizes: [
+          { id: 2, userId: 300, name: 'Dilnoza', username: 'dilnoza', tournament: 'Bayroq kubogi', place: 1, stars: 500, status: 'pending', paidAt: null },
+          { id: 1, userId: 301, name: 'Jasur', username: null, tournament: 'Viktorina haftaligi', place: 2, stars: 200, status: 'paid', paidAt: new Date(Date.now() - 86400_000).toISOString() },
         ] };
       case '/api/daily/word': return daily(s.guesses, s);
       case '/api/daily/word/guess': {
@@ -130,9 +179,10 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
         return path.includes('zanjir') ? { game: 'zanjir', builtIn: 30334, words: [] } : { game: 'soztop', builtIn: 1006, words: [{ id: 2, word: 'kosmik kema' }, { id: 1, word: 'samovar' }] };
       case '/api/admin/groups': {
         const d = (n: number) => new Date(Date.now() + n * 86400_000).toISOString();
-        return { settings: { enabled: true, monthlyStars: 100, trialDays: 3 }, groups: [
+        return { settings: { enabled: true, monthlyStars: 100, dailyCoins: 100, trialDays: 3 }, groups: [
           { id: -1001, title: "Do'stlar so'z o'yini", username: 'dostlar_soz', isFree: true, paidUntil: null, access: 'free', until: null },
-          { id: -1002, title: 'Fizmat 11-B', username: null, isFree: false, paidUntil: d(18), access: 'paid', until: d(18) },
+          { id: -1002, title: 'Fizmat 11-B', username: null, isFree: false, paidUntil: null, access: 'paid', until: d(18), plan: 'stars', owner: { id: 5, name: 'Sardor', username: 'sardor' } },
+          { id: -1005, title: 'Navoiy kitobxonlari', username: null, isFree: false, paidUntil: null, access: 'paid', until: d(0.4), plan: 'coins', owner: { id: 6, name: 'Malika', username: null } },
           { id: -1003, title: 'Samarqand bilimdonlari', username: 'sam_bilim', isFree: false, paidUntil: null, access: 'trial', until: d(2) },
           { id: -1004, title: 'IT Park rezidentlari', username: null, isFree: false, paidUntil: d(-3), access: 'expired', until: d(-3) },
         ] };
@@ -179,7 +229,7 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
       case '/api/admin/settings':
         return { economy: { dailyCoinCap: 500, referralRewardCoins: 100, premiumMonthlyStars: 150 },
           subscription: { enabled: true, checkInGroups: false, exemptTelegramPremium: false, exemptAppPremium: true }, channels: [{ id: 1, title: 'Bilimdon yangiliklari', username: 'bilimdon_news', chatId: -1001 }],
-          groupAccess: { enabled: true, monthlyStars: 100, trialDays: 3 },
+          groupAccess: { enabled: true, monthlyStars: 100, dailyCoins: 100, trialDays: 3 },
           timing: { answerSec: { quiz: 3, bayroq: 3, matematika: 3, soz: 3, maqol: 3, emoji: 3, ugc: 3 }, pauseSec: 3, voteSec: 12, soztopSec: 120, zanjirTurnSec: 20, zanjirJoinSec: 40 } };
       case '/api/payments/invoice': throw new Error("Stars to'lovi faqat Telegram ichida ishlaydi");
       case '/api/sessions': throw new Error("Onlayn duel uchun backend kerak. Demo'da bot bilan o'ynang.");

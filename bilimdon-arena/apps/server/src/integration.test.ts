@@ -114,14 +114,14 @@ describe('integratsiya', () => {
     expect(await m.lb.globalRank(999_999)).toBeNull();
   });
 
-  it('turnir: Stars bilan kirish, bitta urinish, jadval, sovrinlar; bekor qilish', async () => {
+  it('turnir: Stars bilan kirish, qayta urinish sotib olish (eng yaxshi natija), Stars sovrini; bekor qilish', async () => {
     const { tour, payments, users } = m;
     for (const id of [701, 702, 703, 704]) await users.upsertUser({ id, first_name: `T${id}` });
     const now = Date.now();
     await expect(tour.createTournament({ title: 'Shaxmat', gameSlug: 'shaxmat', startsAt: new Date(now), endsAt: new Date(now + 1e6), entryFeeStars: 0, prizes: [] })).rejects.toThrow(/turnir/);
     const t = await tour.createTournament({
       title: 'Bayroq kubogi', gameSlug: 'bayroq', startsAt: new Date(now - 1000), endsAt: new Date(now + 3600_000), entryFeeStars: 25,
-      prizes: [{ place: 1, coins: 500, premiumDays: 7 }, { place: 2, coins: 200 }],
+      prizes: [{ place: 1, coins: 500, premiumDays: 7, stars: 100 }, { place: 2, coins: 200 }], maxAttempts: 2,
     });
     // pullik: bepul qo'shilib bo'lmaydi, to'lov orqali
     await expect(tour.joinFree(t.id, 701)).rejects.toThrow(/25/);
@@ -133,15 +133,23 @@ describe('integratsiya', () => {
       expect(r.duplicate).toBe(false);
     }
     expect((await payments.fulfillPayment(701, { telegram_payment_charge_id: 'ch_t_1', invoice_payload: `${sku}:701`, total_amount: 25, currency: 'XTR' } as never)).duplicate).toBe(true);
-    expect(await payments.validatePreCheckout(`${sku}:701`, 25, 'XTR', 701)).toMatch(/allaqachon/);
+    // ishlatilmagan urinish bor — yana sotib olib bo'lmaydi
+    expect(await payments.validatePreCheckout(`${sku}:701`, 25, 'XTR', 701)).toMatch(/ishlatilmagan/);
 
-    // bitta urinish; qo'shilmagan o'ynay olmaydi
+    // urinish tugagach — yana bitta sotib olinadi (maksimal 2 ta); eng yaxshi natija qoladi
     await tour.startAttempt(t.id, 701);
-    await expect(tour.startAttempt(t.id, 701)).rejects.toThrow(/o'ynab bo'ldingiz/);
+    await expect(tour.startAttempt(t.id, 701)).rejects.toThrow(/Yana bitta urinish — 25/);
+    await tour.recordQuizResult(t.id, 701, 8, 9000);
+    expect(await payments.validatePreCheckout(`${sku}:701`, 25, 'XTR', 701)).toBeNull();
+    await payments.fulfillPayment(701, { telegram_payment_charge_id: 'ch_t_1b', invoice_payload: `${sku}:701`, total_amount: 25, currency: 'XTR' } as never);
+    const second = await tour.startAttempt(t.id, 701);
+    expect([second.attempt, second.allowed]).toEqual([2, 2]);
+    await tour.recordQuizResult(t.id, 701, 3, 2000); // yomonroq — eski natija qoladi
+    await expect(tour.startAttempt(t.id, 701)).rejects.toThrow(/hammasidan/);
+    expect(await payments.validatePreCheckout(`${sku}:701`, 25, 'XTR', 701)).toMatch(/hammasini/);
     await expect(tour.startAttempt(t.id, 704)).rejects.toThrow(/qo'shiling/);
     await tour.startAttempt(t.id, 702);
     await tour.startAttempt(t.id, 703);
-    await tour.recordQuizResult(t.id, 701, 8, 9000);
     await tour.recordQuizResult(t.id, 702, 8, 7000); // teng ochko, tezroq
     await tour.recordQuizResult(t.id, 703, 5, 4000);
     expect((await tour.standings(t.id)).map((r) => r.userId)).toEqual([702, 701, 703]);
@@ -151,6 +159,9 @@ describe('integratsiya', () => {
     expect(fin?.winners.map((w) => w.userId)).toEqual([702, 701, 703]);
     expect((await users.getUser(702))!.coins).toBe(before + 500);
     expect(users.hasAppPremium((await users.getUser(702))!)).toBe(true);
+    const sp = await m.db.db.select().from(m.db.schema.starPrizes);
+    expect(sp.map((r) => [r.userId, r.place, r.stars, r.status])).toEqual([[702, 1, 100, 'pending']]);
+    expect((await tour.listForAdmin()).find((x) => x.id === t.id)?.starsCollected).toBe(4 * 25);
     expect(await tour.finishTournament(t.id)).toBeNull(); // ikkinchi marta sovrin berilmaydi
     expect((await users.getUser(702))!.coins).toBe(before + 500);
     await expect(tour.startAttempt(t.id, 703)).rejects.toThrow(/tugagan/);
@@ -293,5 +304,102 @@ describe("do'kon, guruh obunasi va anti-cheat", () => {
     expect((await m.users.getUser(811))!.xp).toBe(0);
     const g = await m.lb.globalRank(811);
     expect(g).toBeNull();
+  });
+});
+
+describe('guruh litsenziyasi, vazifalar', () => {
+  it('coins plan: charged now and every midnight, stops when coins run out; binds to the group the owner adds the bot to', async () => {
+    const ga = await import('./modules/groupAccess');
+    const settings = await import('./modules/settings');
+    const { dailyKey } = await import('@bilimdon/shared');
+    const { eq } = await import('drizzle-orm');
+    const { db, schema } = m.db;
+    await settings.setSetting('groupAccess', { enabled: true, monthlyStars: 100, dailyCoins: 100, trialDays: 0 });
+    await m.users.upsertUser({ id: 901, first_name: 'Egasi' });
+    await m.coins.changeCoins({ userId: 901, amount: 250, reason: 'test' });
+    await db.insert(schema.groups).values({ id: -100901, title: 'Mening guruhim' });
+    expect((await ga.groupAccess(-100901)).ok).toBe(false);
+
+    const l = await ga.activateCoinsPlan(901, {});
+    expect((await m.users.getUser(901))!.coins).toBe(150);
+    expect((await ga.myLicenses(901))[0]).toMatchObject({ plan: 'coins', active: true, group: null, autoRenew: true });
+    // ikkinchi marta bosish bugun qayta yechmaydi
+    await ga.activateCoinsPlan(901, { licenseId: l.id });
+    expect((await m.users.getUser(901))!.coins).toBe(150);
+
+    // bot guruhga qo'shildi → litsenziya ulandi
+    expect((await ga.bindLicense(901, -100901))?.id).toBe(l.id);
+    expect(await ga.groupAccess(-100901)).toMatchObject({ ok: true, kind: 'paid', plan: 'coins', ownerId: 901 });
+    expect((await ga.myLicenses(901))[0]!.nextPayment!.getTime()).toBe(ga.nextMidnight().getTime());
+    // boshqa odam band guruhni egallay olmaydi
+    await m.users.upsertUser({ id: 902, first_name: 'Begona' });
+    await expect(ga.activateCoinsPlan(902, { groupId: -100901 })).rejects.toThrow(/allaqachon/);
+
+    // yarim tun: kecha to'langan → bugun yechiladi
+    const yesterday = dailyKey(new Date(Date.now() - 86400_000));
+    const { sql } = await import('drizzle-orm');
+    // kun almashishini simulyatsiya: bugungi yechim "kechagi" bo'ladi
+    const toYesterday = async () => {
+      await db.update(schema.groupLicenses).set({ paidDay: yesterday }).where(eq(schema.groupLicenses.id, l.id));
+      await db.update(schema.coinTransactions).set({ idempotencyKey: sql`${schema.coinTransactions.idempotencyKey} || ':old' || ${schema.coinTransactions.id}` })
+        .where(sql`${schema.coinTransactions.idempotencyKey} like 'glic:%' and ${schema.coinTransactions.idempotencyKey} not like '%:old%'`);
+    };
+    await toYesterday();
+    expect(await ga.chargeDailyLicenses()).toEqual({ charged: 1, stopped: 0 });
+    expect((await m.users.getUser(901))!.coins).toBe(50);
+    expect(await ga.chargeDailyLicenses()).toEqual({ charged: 0, stopped: 0 }); // idempotent
+    // keyingi kun: tanga yetmaydi → to'xtaydi
+    await toYesterday();
+    expect(await ga.chargeDailyLicenses()).toEqual({ charged: 0, stopped: 1 });
+    expect((await m.users.getUser(901))!.coins).toBe(50);
+    expect((await ga.groupAccess(-100901)).ok).toBe(false);
+    await expect(ga.activateCoinsPlan(901, { licenseId: l.id })).rejects.toThrow(/yetarli/);
+    await settings.setSetting('groupAccess', { enabled: false });
+  });
+
+  it('stars plan: invoice → payment (+30 days, monthly renewals extend), then bound via startgroup', async () => {
+    const ga = await import('./modules/groupAccess');
+    const settings = await import('./modules/settings');
+    await settings.setSetting('groupAccess', { enabled: true, monthlyStars: 100, dailyCoins: 100, trialDays: 0 });
+    await m.users.upsertUser({ id: 903, first_name: 'Stars' });
+    const fakeApi = { createInvoiceLink: async (...a: unknown[]) => `https://t.me/$inv?p=${a[2]}` } as never;
+    const link = await ga.createLicenseInvoiceLink(fakeApi, 903, {});
+    const payload = decodeURIComponent(link.split('p=')[1]!);
+    expect(payload).toMatch(/^glic:903:\d+$/);
+    // qayta bosish yangi qator yaratmaydi
+    expect(await ga.createLicenseInvoiceLink(fakeApi, 903, {})).toBe(link);
+    expect(await m.payments.validatePreCheckout(payload, 100, 'XTR', 903)).toBeNull();
+    expect(await m.payments.validatePreCheckout(payload, 100, 'XTR', 1)).toMatch(/mos emas/);
+    expect(await m.payments.validatePreCheckout(payload, 90, 'XTR', 903)).toMatch(/Narx/);
+    const pay = (id: string) => m.payments.fulfillPayment(903, { currency: 'XTR', total_amount: 100, invoice_payload: payload, telegram_payment_charge_id: id } as never);
+    const r = await pay('lic_1');
+    expect('license' in r && r.license?.paidUntil).toBeTruthy();
+    await pay('lic_2'); // oylik yangilanish
+    const [v] = await ga.myLicenses(903);
+    expect(v!.until!.getTime()).toBeGreaterThan(Date.now() + 59 * 86400_000);
+    await m.db.db.insert(m.db.schema.groups).values({ id: -100903, title: 'Stars guruh' });
+    expect((await ga.bindLicense(903, -100903, v!.id))?.groupId).toBe(-100903);
+    expect(await ga.groupAccess(-100903)).toMatchObject({ ok: true, plan: 'stars' });
+    await settings.setSetting('groupAccess', { enabled: false });
+  });
+
+  it('daily quests are claimed once after completion; channel tasks check membership', async () => {
+    const q = await import('./modules/quests');
+    const { dailyKey } = await import('@bilimdon/shared');
+    await m.users.upsertUser({ id: 904, first_name: 'Vazifa' });
+    const api = (status: string) => ({ getChatMember: async () => ({ status }) }) as never;
+    await expect(q.claimQuest(api('member'), 904, 'play3')).rejects.toThrow(/bajarilmagan/);
+    await m.db.db.insert(m.db.schema.dailyProgress).values({ userId: 904, day: dailyKey(), gamesPlayed: 3 });
+    const res = await Promise.allSettled([q.claimQuest(api('member'), 904, 'play3'), q.claimQuest(api('member'), 904, 'play3')]);
+    expect(res.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+    expect((await m.users.getUser(904))!.coins).toBe(30);
+    expect((await q.listQuests(904)).find((x) => x.id === 'play3')).toMatchObject({ claimed: true, progress: 3 });
+
+    const t = await q.addChannelTask({ chatId: -100555, title: "Kanalga obuna bo'ling", url: 'https://t.me/kanal', rewardCoins: 70 });
+    await expect(q.claimQuest(api('left'), 904, `ch_${t.id}`)).rejects.toThrow(/obuna bo'ling/);
+    await q.claimQuest(api('member'), 904, `ch_${t.id}`);
+    await expect(q.claimQuest(api('member'), 904, `ch_${t.id}`)).rejects.toThrow(/allaqachon/);
+    expect((await m.users.getUser(904))!.coins).toBe(100);
+    expect((await q.listQuests(904)).find((x) => x.id === `ch_${t.id}`)).toMatchObject({ kind: 'channel', claimed: true, url: 'https://t.me/kanal' });
   });
 });

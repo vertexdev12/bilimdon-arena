@@ -9,12 +9,13 @@ import { requireAuth } from './auth';
 import { activeChannels, addChannel, removeChannel, setChannelActive } from '../modules/subscription';
 import { extendGroup, groupAccess, invalidateGroupAccess, setGroupFree } from '../modules/groupAccess';
 import { parseChannelRef } from '../bot/admin';
+import { addChannelTask, deleteChannelTask, listChannelTasks, updateChannelTask } from '../modules/quests';
 import { getSetting, setSetting, TIMED_GAMES } from '../modules/settings';
 import { addPremiumDays, hasAppPremium, invalidateUser } from '../modules/users';
 import { changeCoins } from '../modules/coins';
 import { rooms } from '../realtime/rooms';
 import { tgApi } from '../modules/telegramApi';
-import { TOURNAMENT_GAMES, cancelTournament, createTournament, finishTournament, listForAdmin, standings } from '../modules/tournaments';
+import { MAX_ATTEMPTS, TOURNAMENT_GAMES, cancelTournament, createTournament, finishTournament, listForAdmin, standings } from '../modules/tournaments';
 
 const bad = (msg: string, statusCode = 400) => Object.assign(new Error(msg), { statusCode });
 const idParam = (req: FastifyRequest) => z.coerce.number().int().parse((req.params as { id: string }).id);
@@ -24,6 +25,9 @@ async function requireAdmin(req: FastifyRequest) {
   if (!isAdmin(ctx.user.id)) throw bad("Ruxsat yo'q", 403);
   return ctx;
 }
+
+/** Sonni butunga yaxlitlab [min, max] oralig'iga keltiradi (bo'sh yoki noto'g'ri qiymat → min). */
+const clampInt = (min: number, max: number) => z.coerce.number().catch(min).transform((v) => Math.min(max, Math.max(min, Math.round(Number.isFinite(v) ? v : min))));
 
 const SETTINGS_SCHEMAS = {
   subscription: z.object({
@@ -35,15 +39,16 @@ const SETTINGS_SCHEMAS = {
     premiumMonthlyStars: z.number().int().min(1).max(10_000),
   }).partial(),
   groupAccess: z.object({
-    enabled: z.boolean(), monthlyStars: z.number().int().min(1).max(10_000), trialDays: z.number().int().min(0).max(90),
+    enabled: z.boolean(), monthlyStars: clampInt(1, 10_000), dailyCoins: clampInt(1, 1_000_000), trialDays: clampInt(0, 90),
   }).partial(),
+  // Vaqtlar: chegaradan tashqari qiymat rad etilmaydi — eng yaqin ruxsat etilgan qiymatga keltiriladi
   timing: z.object({
-    answerSec: z.object(Object.fromEntries(TIMED_GAMES.map((g) => [g, z.number().int().min(2).max(120)]))).partial(),
-    pauseSec: z.number().int().min(1).max(30),
-    voteSec: z.number().int().min(3).max(60),
-    soztopSec: z.number().int().min(30).max(600),
-    zanjirTurnSec: z.number().int().min(5).max(120),
-    zanjirJoinSec: z.number().int().min(10).max(180),
+    answerSec: z.object(Object.fromEntries(TIMED_GAMES.map((g) => [g, clampInt(2, 120)]))).partial(),
+    pauseSec: clampInt(1, 30),
+    voteSec: clampInt(3, 60),
+    soztopSec: clampInt(30, 600),
+    zanjirTurnSec: clampInt(5, 120),
+    zanjirJoinSec: clampInt(10, 180),
   }).partial(),
 } as const;
 
@@ -52,6 +57,21 @@ const userView = (u: typeof schema.users.$inferSelect) => ({
   streakDays: u.streakDays, isPremium: hasAppPremium(u), premiumUntil: u.premiumUntil, isTgPremium: u.isTgPremium,
   isBanned: u.isBanned, isAdmin: isAdmin(u.id), lastSeenAt: u.lastSeenAt, createdAt: u.createdAt,
 });
+
+/** @kanal / havola / -100... → kanal ma'lumoti; bot kanalda admin bo'lishi shart (a'zolikni tekshirish uchun) */
+async function resolveChannel(ref: string) {
+  const id = parseChannelRef(ref);
+  if (id === null) throw bad("Havolani tushunmadim. Masalan: @kanal yoki https://t.me/kanal");
+  const chat = await tgApi.getChat(id).catch(() => null);
+  if (!chat) throw bad("Kanal topilmadi. Botni kanalga admin qilib, qayta urinib ko'ring.");
+  const me = await tgApi.getMe();
+  const m = await tgApi.getChatMember(chat.id, me.id).catch(() => null);
+  if (m?.status !== 'administrator') throw bad(`Avval botni kanalga admin qiling (@${me.username}).`);
+  const username = 'username' in chat ? chat.username : undefined;
+  let inviteLink = 'invite_link' in chat ? chat.invite_link : undefined;
+  if (!username && !inviteLink) inviteLink = await tgApi.exportChatInviteLink(chat.id).catch(() => undefined);
+  return { chatId: chat.id, title: 'title' in chat ? chat.title ?? 'Kanal' : 'Kanal', username, inviteLink };
+}
 
 export async function registerAdminRoutes(app: FastifyInstance) {
   // ───────── Statistika ─────────
@@ -194,19 +214,37 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   app.post('/api/admin/channels/by-ref', async (req) => {
     await requireAdmin(req);
     const { ref } = z.object({ ref: z.string().min(2).max(200) }).parse(req.body);
-    const id = parseChannelRef(ref);
-    if (id === null) throw bad("Havolani tushunmadim. Masalan: @kanal yoki https://t.me/kanal");
-    const chat = await tgApi.getChat(id).catch(() => null);
-    if (!chat) throw bad("Kanal topilmadi. Botni kanalga admin qilib, qayta urinib ko'ring.");
-    const me = await tgApi.getMe();
-    const m = await tgApi.getChatMember(chat.id, me.id).catch(() => null);
-    if (m?.status !== 'administrator') throw bad(`Avval botni kanalga admin qiling (@${me.username}).`);
-    const username = 'username' in chat ? chat.username : undefined;
-    let inviteLink = 'invite_link' in chat ? chat.invite_link : undefined;
-    if (!username && !inviteLink) inviteLink = await tgApi.exportChatInviteLink(chat.id).catch(() => undefined);
+    const ch = await resolveChannel(ref);
     try {
-      return await addChannel({ chatId: chat.id, title: 'title' in chat ? chat.title ?? 'Kanal' : 'Kanal', username, inviteLink });
+      return await addChannel({ chatId: ch.chatId, title: ch.title, username: ch.username, inviteLink: ch.inviteLink });
     } catch (e) { throw bad((e as Error).message); }
+  });
+
+  // ───────── Vazifalar: "kanalga obuna bo'ling" (bir martalik mukofot) ─────────
+  app.get('/api/admin/tasks', async (req) => {
+    await requireAdmin(req);
+    const tasks = await listChannelTasks();
+    const claims = tasks.length ? await db.select({ id: schema.channelTaskClaims.taskId, n: count() }).from(schema.channelTaskClaims).groupBy(schema.channelTaskClaims.taskId) : [];
+    const n = new Map(claims.map((c) => [c.id, c.n]));
+    return { tasks: tasks.map((t) => ({ ...t, claims: n.get(t.id) ?? 0 })) };
+  });
+  app.post('/api/admin/tasks', async (req) => {
+    await requireAdmin(req);
+    const b = z.object({ ref: z.string().min(2).max(200), title: z.string().max(80).optional(), rewardCoins: z.coerce.number().int().min(1).max(100_000) }).parse(req.body);
+    const ch = await resolveChannel(b.ref);
+    const url = ch.username ? `https://t.me/${ch.username}` : ch.inviteLink;
+    if (!url) throw bad("Kanal havolasini olib bo'lmadi");
+    return addChannelTask({ chatId: ch.chatId, title: b.title?.trim() || `«${ch.title}» kanaliga obuna bo'ling`, url, rewardCoins: b.rewardCoins });
+  });
+  app.patch('/api/admin/tasks/:id', async (req) => {
+    await requireAdmin(req);
+    const b = z.object({ rewardCoins: z.coerce.number().int().min(1).max(100_000).optional(), isActive: z.boolean().optional(), title: z.string().min(2).max(80).optional() }).parse(req.body);
+    return updateChannelTask(idParam(req), b);
+  });
+  app.delete('/api/admin/tasks/:id', async (req) => {
+    await requireAdmin(req);
+    await deleteChannelTask(idParam(req));
+    return { ok: true };
   });
   app.patch('/api/admin/channels/:id', async (req) => {
     await requireAdmin(req);
@@ -225,14 +263,20 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const q = z.object({ q: z.string().max(64).optional(), filter: z.enum(['all', 'paid', 'free', 'expired']).default('all') }).parse(req.query);
     const conds = [eq(schema.groups.isActive, true)];
     if (q.q) conds.push(ilike(schema.groups.title, `%${q.q}%`));
-    if (q.filter === 'paid') conds.push(gt(schema.groups.paidUntil, new Date()));
     if (q.filter === 'free') conds.push(eq(schema.groups.isFree, true));
-    const rows = await db.select().from(schema.groups).where(and(...conds)).orderBy(desc(schema.groups.createdAt)).limit(100);
+    const rows = await db.select().from(schema.groups).where(and(...conds)).orderBy(desc(schema.groups.createdAt)).limit(q.filter === 'all' ? 100 : 500);
+    const owners = new Map((await db.select({ id: schema.users.id, name: schema.users.firstName, username: schema.users.username }).from(schema.users)
+      .innerJoin(schema.groupLicenses, eq(schema.groupLicenses.ownerId, schema.users.id))).map((u) => [u.id, u]));
     const out = await Promise.all(rows.map(async (g) => {
       const a = await groupAccess(g.id);
-      return { id: g.id, title: g.title, username: g.username, isFree: g.isFree, paidUntil: g.paidUntil, createdAt: g.createdAt, access: a.kind, until: a.until };
+      const o = a.ownerId ? owners.get(a.ownerId) : null;
+      return {
+        id: g.id, title: g.title, username: g.username, isFree: g.isFree, paidUntil: g.paidUntil, createdAt: g.createdAt, access: a.kind, until: a.until,
+        plan: a.plan ?? null, owner: o ? { id: o.id, name: o.name, username: o.username } : null,
+      };
     }));
-    return { groups: q.filter === 'expired' ? out.filter((g) => g.access === 'expired') : out, settings: await getSetting('groupAccess') };
+    const filtered = q.filter === 'expired' ? out.filter((g) => g.access === 'expired') : q.filter === 'paid' ? out.filter((g) => g.access === 'paid') : out;
+    return { groups: filtered.slice(0, 100), settings: await getSetting('groupAccess') };
   });
   app.post('/api/admin/groups/:id', async (req) => {
     await requireAdmin(req);
@@ -257,10 +301,29 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       gameSlug: z.enum(TOURNAMENT_GAMES),
       startsAt: z.coerce.date(), endsAt: z.coerce.date(),
       entryFeeStars: z.number().int().min(0).max(10_000).default(0),
-      prizes: z.array(z.object({ place: z.number().int().min(1).max(100), coins: z.number().int().min(0).max(1_000_000).optional(), premiumDays: z.number().int().min(0).max(365).optional() })).max(20).default([]),
+      prizes: z.array(z.object({
+        place: z.number().int().min(1).max(100), coins: z.number().int().min(0).max(1_000_000).optional(),
+        premiumDays: z.number().int().min(0).max(365).optional(), stars: z.number().int().min(0).max(100_000).optional(),
+      })).max(20).default([]),
+      maxAttempts: z.number().int().min(1).max(MAX_ATTEMPTS).default(MAX_ATTEMPTS),
       sponsorName: z.string().max(60).optional(), sponsorUrl: z.string().url().optional(),
     }).parse(req.body);
     return createTournament(b);
+  });
+  // ───────── Stars sovrinlari: admin qo'lda yuboradi va belgilaydi ─────────
+  app.get('/api/admin/star-prizes', async (req) => {
+    await requireAdmin(req);
+    const rows = await db.select({ p: schema.starPrizes, name: schema.users.firstName, username: schema.users.username, tournament: schema.tournaments.title })
+      .from(schema.starPrizes).innerJoin(schema.users, eq(schema.users.id, schema.starPrizes.userId))
+      .innerJoin(schema.tournaments, eq(schema.tournaments.id, schema.starPrizes.tournamentId))
+      .orderBy(asc(schema.starPrizes.status), desc(schema.starPrizes.id)).limit(200);
+    return { prizes: rows.map((r) => ({ ...r.p, name: r.name, username: r.username, tournament: r.tournament })) };
+  });
+  app.post('/api/admin/star-prizes/:id', async (req) => {
+    await requireAdmin(req);
+    const { paid } = z.object({ paid: z.boolean() }).parse(req.body);
+    await db.update(schema.starPrizes).set({ status: paid ? 'paid' : 'pending', paidAt: paid ? new Date() : null }).where(eq(schema.starPrizes.id, idParam(req)));
+    return { ok: true };
   });
   app.get('/api/admin/tournaments/:id', async (req) => {
     await requireAdmin(req);

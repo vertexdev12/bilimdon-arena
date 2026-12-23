@@ -11,6 +11,7 @@ import { registerWs } from './realtime/ws';
 import { rooms } from './realtime/rooms';
 import { cancelStaleSessions } from './modules/sessions';
 import { finishEnded } from './modules/tournaments';
+import { dailyLicenseTick } from './modules/groupAccess';
 import { tgApi } from './modules/telegramApi';
 import { createBot, setBotCommands } from './bot/bot';
 import { notifyMatchStarted, notifyPlayerJoined } from './modules/invites';
@@ -41,7 +42,10 @@ async function main() {
   app.setErrorHandler((err: Error & { statusCode?: number; issues?: unknown }, _req, reply) => {
     const code = err.statusCode ?? (err.name === 'ZodError' ? 400 : 500);
     if (code >= 500) app.log.error(err);
-    reply.status(code).send({ error: code >= 500 ? 'Ichki server xatosi' : err.message });
+    const zodMsg = err.name === 'ZodError' && Array.isArray(err.issues)
+      ? `Noto'g'ri qiymat: ${(err.issues as { path: (string | number)[] }[]).map((i) => i.path.join('.') || 'so\'rov').join(', ')}`
+      : null;
+    reply.status(code).send({ error: code >= 500 ? 'Ichki server xatosi' : zodMsg ?? err.message });
   });
 
   await registerRoutes(app);
@@ -94,6 +98,10 @@ async function main() {
   setInterval(() => void rooms.tick().catch((e) => app.log.error(e)), 1000).unref();
   setInterval(() => void cancelStaleSessions().catch(() => {}), 5 * 60_000).unref();
   setInterval(() => void finishEnded(env.BOT_TOKEN ? tgApi : undefined).catch((e) => app.log.error(e, 'turnirlar')), 60_000).unref();
+  // Guruh litsenziyalari: har kuni 00:00 (Toshkent) da tanga yechiladi; server ishga tushganda ham tekshiriladi
+  const licTick = () => void dailyLicenseTick(env.BOT_TOKEN ? tgApi : undefined).catch((e) => app.log.error(e, 'litsenziya'));
+  licTick();
+  setInterval(licTick, 30_000).unref();
 
   await app.listen({ port: env.PORT, host: '0.0.0.0' });
 }

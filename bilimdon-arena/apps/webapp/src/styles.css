@@ -381,3 +381,42 @@ p { margin: 0; }
 .support-card .big { font-size: 28px; }
 .support-card .grow { display: flex; flex-direction: column; gap: 2px; }
 .inline .search { flex: 1; min-width: 0; }
+
+/* v8: vazifalar, guruh litsenziyasi, tarix */
+button.coin-pill { font: inherit; color: inherit; cursor: pointer; }
+.quest { gap: 10px; }
+.quest .emoji { font-size: 22px; }
+.quest .reward { display: inline-flex; align-items: center; gap: 3px; color: var(--gold); font-weight: 700; white-space: nowrap; }
+.quest.done { opacity: .6; }
+.quest-ok { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--tile) 20%, transparent); color: var(--tile); font-weight: 800; }
+.quest-actions { display: flex; gap: 6px; }
+.mygroup-card { margin-top: 18px; }
+.mygroup-card .grow small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.35; }
+.plans { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+.plan { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; padding: 16px 10px 12px; border-radius: 16px;
+  background: linear-gradient(180deg, #16305F, var(--surface)); border: 1px solid var(--line); }
+.plan b { font: 700 19px var(--display); }
+.plan small { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+.plan .btn { width: 100%; margin-top: auto; }
+.plan-ico { font-size: 30px; line-height: 34px; height: 34px; }
+.plan-free { text-align: center; padding: 18px 8px; }
+.plan-free .btn { margin-top: 12px; }
+.steps { margin: 10px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; line-height: 1.7; }
+.lic { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; }
+.lic-head { display: flex; align-items: center; gap: 8px; }
+.lic-body p { margin: 0; font-size: 14px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: #E4586B; flex: none; }
+.dot.on { background: var(--tile); box-shadow: 0 0 8px var(--tile); }
+.chip-mini { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.hist-sum { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+.hist-sum > div { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); }
+.hist-sum > div:first-child { flex-direction: row; align-items: center; flex-wrap: wrap; column-gap: 8px; }
+.hist-sum > div:first-child small { width: 100%; }
+.hist-sum b { font: 700 18px var(--display); }
+.hist-sum small { color: var(--muted); font-size: 12px; }
+.plus b, .amt.plus { color: var(--tile); }
+.minus b, .amt.minus { color: #FF7A8A; }
+.hist .amt { font: 700 15px var(--display); white-space: nowrap; }
+.prize-row .field { min-width: 0; flex: 1; }
+.quest:has(.quest-actions) { flex-wrap: wrap; }
+.quest:has(.quest-actions) .quest-actions { width: 100%; justify-content: flex-end; }

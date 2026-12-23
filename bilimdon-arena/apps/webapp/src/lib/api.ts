@@ -45,6 +45,13 @@ export interface Me {
 }
 export interface LbRow { rank: number; id: number; name: string; score: number; frame?: string | null; badge?: string | null }
 export interface DailyWord { day: string; maxTries: number; solved: boolean; hints?: { pos: number; letter: string }[]; hintsLeft?: number; hintItems?: number; rows: { guess: string; marks: ('correct' | 'present' | 'absent')[] }[]; answer: string | null }
-export interface Quest { id: string; title: string; progress: number; goal: number; reward: number }
+export interface Quest { id: string; kind?: 'daily' | 'channel'; title: string; progress: number; goal: number; reward: number; claimed?: boolean; url?: string }
+export interface License { id: number; plan: 'stars' | 'coins'; active: boolean; until: string | null; autoRenew: boolean; nextPayment: string | null; group: { id: number; title: string } | null; addUrl: string | null }
+export interface LicensesInfo { enabled: boolean; monthlyStars: number; dailyCoins: number; trialDays: number; coins: number; addUrl: string; licenses: License[] }
+export interface HistoryInfo {
+  balance: number; earned: number; spent: number; starsSpent: number; hasMore: boolean;
+  coins: { id: number; amount: number; balanceAfter: number; reason: string; refType: string | null; refId: string | null; at: string }[];
+  stars: { id: number; stars: number; product: string; status: string; recurring: boolean; at: string }[];
+}
 export interface ShopItem { id: string; category: string; gameSlug: string | null; title: string; description?: string | null; priceCoins: number | null; priceStars: number | null; allowedInTournaments: boolean }
 export interface StarsProduct { sku: string; title: string; description: string; stars: number; recurring?: boolean; giftable?: boolean }

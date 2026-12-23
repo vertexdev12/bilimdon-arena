@@ -27,7 +27,7 @@ async function menu() {
       ? chs.map((c, i) => `   ${i + 1}. ${esc(c.title)}${c.username ? ` (@${esc(c.username.replace(/^@/, ''))})` : ''}`).join('\n')
       : "   Kanal qo'shilmagan",
     '',
-    `💳 <b>Guruh obunasi:</b> ${ga.enabled ? `yoqilgan — oyiga ${ga.monthlyStars} ⭐, sinov ${ga.trialDays} kun` : "o'chiq (hamma guruhlar bepul)"}`,
+    `💳 <b>Guruh obunasi:</b> ${ga.enabled ? `yoqilgan — oyiga ${ga.monthlyStars} ⭐ yoki kuniga ${ga.dailyCoins} tanga, sinov ${ga.trialDays} kun (narxlar: Admin panel → Sozlamalar)` : "o'chiq (hamma guruhlar bepul)"}`,
     '',
     '<i>Narxlar, vaqtlar va boshqa sozlamalar — Mini App ichidagi Admin panelda.</i>',
   ];
@@ -104,7 +104,7 @@ export function registerAdmin(bot: Bot) {
       case 'ga': {
         const ga = await getSetting('groupAccess');
         await setSetting('groupAccess', { enabled: !ga.enabled });
-        note = ga.enabled ? "Guruh obunasi o'chirildi — hamma guruhlar bepul" : `Guruh obunasi yoqildi: oyiga ${ga.monthlyStars} ⭐`;
+        note = ga.enabled ? "Guruh obunasi o'chirildi — hamma guruhlar bepul" : `Guruh obunasi yoqildi: oyiga ${ga.monthlyStars} ⭐ yoki kuniga ${ga.dailyCoins} tanga`;
         break;
       }
       case 'rm': await removeChannel(Number(arg)); note = "🗑 Kanal o'chirildi"; break;

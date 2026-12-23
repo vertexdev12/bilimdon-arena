@@ -15,11 +15,15 @@ import { BoltaGame } from './games/BoltaGame';
 import { Admin } from './screens/Admin';
 import { TournamentView } from './screens/Tournaments';
 import { setSkins } from './lib/skins';
+import { MyGroup } from './screens/MyGroup';
+import { History } from './screens/History';
 
 export type Overlay =
   | { kind: 'daily' }
   | { kind: 'bolta' }
   | { kind: 'admin' }
+  | { kind: 'mygroup' }
+  | { kind: 'history' }
   | { kind: 'tournament'; id: number }
   | { kind: 'duel'; gameSlug: string; n?: number }
   | { kind: 'session'; sessionId: string; gameSlug: string; spectate?: boolean };
@@ -59,6 +63,7 @@ export function App() {
   if (!me) return <div className="center"><div className="loader" aria-label="Yuklanmoqda" /></div>;
   if (!me.subscription.ok && !gatePassed) return <SubscriptionGate missing={me.subscription.missing} onPass={() => setGatePassed(true)} />;
 
+  const setCoins = (coins: number) => setMe({ ...me, user: { ...me.user, coins } });
   /** O'yin tugagach: "O'yinlar sahifasi" va "Yangi o'yin" tugmalari */
   const end = (gameSlug: string) => ({
     onGames: () => { setOverlay(null); setTab('games'); },
@@ -66,7 +71,7 @@ export function App() {
   });
 
   if (overlay) {
-    const title = overlay.kind === 'daily' ? "Bugungi so'z" : overlay.kind === 'bolta' ? 'Bolta' : overlay.kind === 'admin' ? 'Admin panel' : overlay.kind === 'tournament' ? 'Turnir' : getGame(overlay.gameSlug)?.title;
+    const title = overlay.kind === 'daily' ? "Bugungi so'z" : overlay.kind === 'bolta' ? 'Bolta' : overlay.kind === 'admin' ? 'Admin panel' : overlay.kind === 'mygroup' ? 'Botni guruhimda ishlatish' : overlay.kind === 'history' ? 'Hisob tarixi' : overlay.kind === 'tournament' ? 'Turnir' : getGame(overlay.gameSlug)?.title;
     return (
       <div className="overlay">
         <header className="overlay-head">
@@ -76,6 +81,8 @@ export function App() {
         {overlay.kind === 'daily' && <DailyWord />}
         {overlay.kind === 'bolta' && <BoltaGame />}
         {overlay.kind === 'admin' && <Admin />}
+        {overlay.kind === 'mygroup' && <MyGroup onCoins={setCoins} />}
+        {overlay.kind === 'history' && <History />}
         {overlay.kind === 'tournament' && <TournamentView id={overlay.id} open={setOverlay} />}
         {overlay.kind === 'duel' && <Duel key={overlay.n ?? 0} gameSlug={overlay.gameSlug} {...end(overlay.gameSlug)} />}
         {overlay.kind === 'session' && <OnlineGame key={overlay.sessionId} sessionId={overlay.sessionId} gameSlug={overlay.gameSlug} spectate={overlay.spectate} {...end(overlay.gameSlug)} />}
@@ -86,7 +93,7 @@ export function App() {
   return (
     <div className="app">
       {isDemo && <div className="demo-bar">Demo rejim: ma'lumotlar namunaviy. To'liq versiya Telegram ichida ishlaydi.</div>}
-      {tab === 'home' && <Home me={me} open={setOverlay} goTab={setTab} />}
+      {tab === 'home' && <Home me={me} open={setOverlay} goTab={setTab} onCoins={setCoins} />}
       {tab === 'games' && <Games favorites={me.user.favoriteGames} open={setOverlay} />}
       {tab === 'groups' && <Groups />}
       {tab === 'rating' && <Leaderboard />}

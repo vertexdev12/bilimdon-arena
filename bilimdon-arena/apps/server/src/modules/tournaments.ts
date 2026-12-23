@@ -3,10 +3,11 @@
  *
  * Qaysi o'yinlar:
  *  - savolli o'yinlar (viktorina, bayroq, matematika, so'z, maqol, emoji): hamma qatnashchiga bir xil
- *    savollar (turnir seed'i), bitta urinish, botning shaxsiy chatida o'ynaladi. Ochko = to'g'ri javoblar,
- *    teng bo'lsa kim tezroq.
+ *    savollar (turnir seed'i), botning shaxsiy chatida o'ynaladi. Ochko = to'g'ri javoblar, teng bo'lsa kim tezroq.
+ *    Urinishlar: 5 tagacha (admin belgilaydi), eng yaxshi natija hisoblanadi. Pullik turnirda har urinish alohida to'lanadi.
  *  - Bolta: turnir davomidagi eng yaxshi natija (server qayta o'ynab tekshirgan).
- * Sovrinlar ichki: tanga va Premium kunlar (bot Stars'ni foydalanuvchiga o'tkaza olmaydi).
+ * Sovrinlar: tanga, Premium kunlar va Telegram Stars. Bot Stars'ni avtomatik o'tkaza olmaydi — Stars sovrinlari
+ * star_prizes jadvaliga yoziladi, admin yuboradi va panelda «To'landi» deb belgilaydi.
  * Turnir bekor qilinsa, Stars bilan kirganlarga to'lov qaytariladi (refundStarPayment).
  */
 import { randomInt } from 'node:crypto';
@@ -21,7 +22,8 @@ export const TOURNAMENT_GAMES = ['quiz', 'bayroq', 'matematika', 'soz', 'maqol',
 export type TournamentGame = (typeof TOURNAMENT_GAMES)[number];
 export const isArcade = (slug: string) => slug === 'bolta';
 
-export type Prize = { place: number; coins?: number; premiumDays?: number };
+export type Prize = { place: number; coins?: number; premiumDays?: number; stars?: number };
+export const MAX_ATTEMPTS = 5;
 type Tournament = typeof schema.tournaments.$inferSelect;
 
 export class TournamentError extends Error { statusCode = 400; }
@@ -37,8 +39,9 @@ export function phase(t: Pick<Tournament, 'status' | 'startsAt' | 'endsAt'>, now
 
 export async function createTournament(b: {
   title: string; gameSlug: string; startsAt: Date; endsAt: Date; entryFeeStars: number; prizes: Prize[];
-  sponsorName?: string; sponsorUrl?: string;
+  sponsorName?: string; sponsorUrl?: string; maxAttempts?: number;
 }) {
+  b.maxAttempts = Math.min(MAX_ATTEMPTS, Math.max(1, Math.round(b.maxAttempts ?? MAX_ATTEMPTS)));
   if (!(TOURNAMENT_GAMES as readonly string[]).includes(b.gameSlug)) fail("Bu o'yinda turnir o'tkazib bo'lmaydi");
   if (b.endsAt <= b.startsAt) fail('Tugash vaqti boshlanishdan keyin bo\'lishi kerak');
   if (b.endsAt.getTime() < Date.now()) fail("Tugash vaqti o'tib ketgan");
@@ -54,13 +57,14 @@ const getEntry = (tid: number, userId: number) => db.query.tournamentEntries.fin
 });
 
 /** Ommaviy ko'rinish (seed sir — oldindan savollarni hisoblab bo'lmasin) */
-export function publicView(t: Tournament, extra: { players: number; me?: { joined: boolean; played: boolean; score: number; place: number | null } | null }) {
+type MeView = { joined: boolean; played: boolean; score: number; place: number | null; attempts: number; allowedAttempts: number };
+export function publicView(t: Tournament, extra: { players: number; me?: MeView | null }) {
   const g = getGame(t.gameSlug);
   return {
     id: t.id, title: t.title, gameSlug: t.gameSlug, gameTitle: g?.title ?? t.gameSlug, emoji: g?.emoji ?? '🏆',
     startsAt: t.startsAt, endsAt: t.endsAt, phase: phase(t), entryFeeStars: t.entryFeeStars,
     prizes: t.prizes as Prize[], sponsorName: t.sponsorName, sponsorUrl: t.sponsorUrl,
-    mode: isArcade(t.gameSlug) ? 'best' : 'single', ...extra,
+    mode: isArcade(t.gameSlug) ? 'best' : 'single', maxAttempts: t.maxAttempts, ...extra,
   };
 }
 
@@ -82,14 +86,16 @@ export async function listForUser(userId: number) {
   const my = new Map(mine.map((e) => [e.tournamentId, e]));
   return ts.map((t) => {
     const e = my.get(t.id);
-    return publicView(t, { players: counts.get(t.id) ?? 0, me: e ? { joined: true, played: e.played, score: e.score, place: e.place } : { joined: false, played: false, score: 0, place: null } });
+    return publicView(t, { players: counts.get(t.id) ?? 0, me: e
+      ? { joined: true, played: e.played, score: e.score, place: e.place, attempts: e.attempts, allowedAttempts: e.allowedAttempts }
+      : { joined: false, played: false, score: 0, place: null, attempts: 0, allowedAttempts: 0 } });
   });
 }
 
 export async function listForAdmin() {
   const ts = await db.select().from(schema.tournaments).orderBy(desc(schema.tournaments.createdAt)).limit(50);
   const counts = await playerCounts(ts.map((t) => t.id));
-  const stars = ts.length ? await db.select({ id: schema.tournamentEntries.tournamentId, n: sql<number>`count(*)::int` })
+  const stars = ts.length ? await db.select({ id: schema.tournamentEntries.tournamentId, n: sql<number>`coalesce(sum(greatest(jsonb_array_length(${schema.tournamentEntries.chargeIds}), 1)), 0)::int` })
     .from(schema.tournamentEntries).where(and(inArray(schema.tournamentEntries.tournamentId, ts.map((t) => t.id)), isNotNull(schema.tournamentEntries.chargeId)))
     .groupBy(schema.tournamentEntries.tournamentId) : [];
   const paid = new Map(stars.map((r) => [r.id, r.n]));
@@ -118,7 +124,8 @@ function assertJoinable(t: Tournament | undefined): Tournament {
 export async function joinFree(tid: number, userId: number) {
   const t = assertJoinable(await getTournament(tid));
   if (t.entryFeeStars > 0) fail(`Bu turnirga kirish ${t.entryFeeStars} ⭐`);
-  await db.insert(schema.tournamentEntries).values({ tournamentId: tid, userId }).onConflictDoNothing();
+  // bepul turnirda barcha urinishlar darhol beriladi
+  await db.insert(schema.tournamentEntries).values({ tournamentId: tid, userId, allowedAttempts: t.maxAttempts }).onConflictDoNothing();
 }
 
 // ───────── Stars bilan kirish (payments.ts shu funksiyalarni chaqiradi) ─────────
@@ -133,27 +140,39 @@ export async function tournamentProduct(sku: string) {
   return { t, title: `Turnir: ${t.title}`.slice(0, 32), description: `${getGame(t.gameSlug)?.title ?? ''} turniriga kirish chiptasi`, stars: t.entryFeeStars };
 }
 
-/** pre_checkout: turnir hali ochiq va foydalanuvchi qatnashmagan bo'lishi kerak */
+/** pre_checkout: turnir ochiq; qatnashayotgan bo'lsa — urinishlari tugagan va limitga yetmagan (qayta urinish sotib olish) */
 export async function validateTournamentPurchase(sku: string, userId: number, amount: number): Promise<string | null> {
   const p = await tournamentProduct(sku);
   if (!p) return 'Turnir topilmadi';
   const ph = phase(p.t);
   if (ph !== 'upcoming' && ph !== 'running') return 'Turnir tugagan';
   if (p.stars !== amount) return "Narx o'zgargan, qaytadan urinib ko'ring";
-  if (await getEntry(p.t.id, userId)) return 'Siz allaqachon qatnashyapsiz';
+  const e = await getEntry(p.t.id, userId);
+  if (e) {
+    if (e.allowedAttempts >= p.t.maxAttempts) return `Siz ${p.t.maxAttempts} ta urinishning hammasini olgansiz`;
+    if (e.attempts < e.allowedAttempts) return "Sizda hali ishlatilmagan urinish bor — avval o'ynang";
+  }
   return null;
 }
 
 export async function fulfillTournamentPurchase(sku: string, userId: number, chargeId: string) {
   const p = await tournamentProduct(sku);
   if (!p) return null;
-  await db.insert(schema.tournamentEntries).values({ tournamentId: p.t.id, userId, chargeId }).onConflictDoNothing();
+  // birinchi to'lov — qatnashchi bo'ladi; keyingilari — +1 urinish (maksimal limitgacha)
+  await db.insert(schema.tournamentEntries).values({ tournamentId: p.t.id, userId, chargeId, chargeIds: [chargeId], allowedAttempts: 1 })
+    .onConflictDoUpdate({
+      target: [schema.tournamentEntries.tournamentId, schema.tournamentEntries.userId],
+      set: {
+        allowedAttempts: sql`least(${schema.tournamentEntries.allowedAttempts} + 1, ${p.t.maxAttempts})`,
+        chargeIds: sql`${schema.tournamentEntries.chargeIds} || ${JSON.stringify([chargeId])}::jsonb`,
+      },
+    });
   return p;
 }
 
 // ───────── O'ynash va natijalar ─────────
 
-/** Savolli turnirda urinishni boshlash: bitta urinish, boshlangan zahoti yoziladi (chiqib ketib qayta boshlab bo'lmaydi) */
+/** Savolli turnirda urinishni boshlash: boshlangan zahoti hisoblanadi (chiqib ketib qayta boshlab bo'lmaydi) */
 export async function startAttempt(tid: number, userId: number) {
   const t = await getTournament(tid);
   if (!t) return fail('Turnir topilmadi');
@@ -163,19 +182,28 @@ export async function startAttempt(tid: number, userId: number) {
   if (isArcade(t.gameSlug)) fail('Bu turnir Mini App ichida o\'ynaladi');
   const e = await getEntry(tid, userId);
   if (!e) fail(t.entryFeeStars > 0 ? `Avval turnirga qo'shiling (${t.entryFeeStars} ⭐)` : "Avval turnirga qo'shiling");
-  const [row] = await db.update(schema.tournamentEntries).set({ played: true })
-    .where(and(eq(schema.tournamentEntries.tournamentId, tid), eq(schema.tournamentEntries.userId, userId), eq(schema.tournamentEntries.played, false)))
+  const [row] = await db.update(schema.tournamentEntries).set({ played: true, attempts: sql`${schema.tournamentEntries.attempts} + 1` })
+    .where(and(eq(schema.tournamentEntries.tournamentId, tid), eq(schema.tournamentEntries.userId, userId),
+      sql`${schema.tournamentEntries.attempts} < ${schema.tournamentEntries.allowedAttempts}`))
     .returning();
-  if (!row) fail("Siz bu turnirda o'ynab bo'ldingiz. Natijalarni kuting!");
-  return t;
+  if (!row) {
+    const cur = await getEntry(tid, userId);
+    if (t.entryFeeStars > 0 && cur && cur.allowedAttempts < t.maxAttempts) {
+      fail(`Urinishingiz tugadi. Yana bitta urinish — ${t.entryFeeStars} ⭐ (jami ${t.maxAttempts} tagacha). Eng yaxshi natijangiz hisoblanadi.`);
+    }
+    fail(`Siz ${t.maxAttempts} ta urinishning hammasidan foydalandingiz. Natijalarni kuting!`);
+  }
+  return { ...t, attempt: row!.attempts, allowed: row!.allowedAttempts };
 }
 
 export async function recordQuizResult(tid: number, userId: number, correct: number, timeMs: number) {
   // yakunlanmagan bo'lsa yoziladi (finishEnded tugash vaqtidan keyin GRACE kutadi — oxirgi daqiqada boshlangan o'yin ulgursin)
   const t = await getTournament(tid);
   if (!t || t.status !== 'scheduled') return;
+  // bir nechta urinish: eng yaxshi natija qoladi (ko'proq to'g'ri javob, teng bo'lsa tezroq)
   await db.update(schema.tournamentEntries).set({ score: correct, timeMs })
-    .where(and(eq(schema.tournamentEntries.tournamentId, tid), eq(schema.tournamentEntries.userId, userId)));
+    .where(and(eq(schema.tournamentEntries.tournamentId, tid), eq(schema.tournamentEntries.userId, userId),
+      sql`(${schema.tournamentEntries.score} < ${correct} or (${schema.tournamentEntries.score} = ${correct} and (${schema.tournamentEntries.timeMs} = 0 or ${schema.tournamentEntries.timeMs} > ${timeMs})))`));
 }
 
 /** Bolta natijasi: foydalanuvchi qatnashayotgan barcha ochiq Bolta turnirlarida eng yaxshi natija yangilanadi */
@@ -205,8 +233,11 @@ export async function finishTournament(tid: number, api?: Api) {
     if (!p) continue;
     if (p.coins) await changeCoins({ userId: r.userId, amount: p.coins, reason: 'tournament_prize', refType: 'tournament', refId: String(tid), idempotencyKey: `tour:${tid}:${r.userId}` });
     if (p.premiumDays) await addPremiumDays(r.userId, p.premiumDays);
+    if (p.stars) await db.insert(schema.starPrizes).values({ userId: r.userId, tournamentId: tid, place: r.rank, stars: p.stars }).onConflictDoNothing();
     const what = [p.coins ? `${p.coins} tanga` : '', p.premiumDays ? `${p.premiumDays} kunlik Premium` : ''].filter(Boolean).join(' va ');
-    await api?.sendMessage(r.userId, `🏆 Tabriklaymiz! «${t.title}» (${g?.title ?? ''}) turnirida <b>${r.rank}-o'rin</b>!\nSovrin: <b>${what}</b> hisobingizga qo'shildi.`, { parse_mode: 'HTML' }).catch(() => {});
+    const starsNote = p.stars ? `\n⭐ <b>${p.stars} Telegram Stars</b> — admin 3 kun ichida yuboradi. Savol bo'lsa: /yordam` : '';
+    await api?.sendMessage(r.userId, `🏆 Tabriklaymiz! «${t.title}» (${g?.title ?? ''}) turnirida <b>${r.rank}-o'rin</b>!` +
+      (what ? `\nSovrin: <b>${what}</b> hisobingizga qo'shildi.` : '') + starsNote, { parse_mode: 'HTML' }).catch(() => {});
   }
   return { tournament: t, winners: rows.slice(0, Math.max(3, prizes.size)) };
 }
@@ -217,18 +248,23 @@ export async function cancelTournament(tid: number, api?: Api) {
     .where(and(eq(schema.tournaments.id, tid), eq(schema.tournaments.status, 'scheduled'))).returning();
   if (!t) fail('Turnir allaqachon yakunlangan yoki bekor qilingan');
   const paid = await db.select().from(schema.tournamentEntries).where(and(eq(schema.tournamentEntries.tournamentId, tid), isNotNull(schema.tournamentEntries.chargeId)));
-  let refunded = 0;
+  let refunded = 0, total = 0;
   for (const e of paid) {
-    try {
-      await api?.refundStarPayment(e.userId, e.chargeId!);
-      await db.update(schema.payments).set({ status: 'refunded' }).where(eq(schema.payments.telegramChargeId, e.chargeId!));
-      refunded++;
-      await api?.sendMessage(e.userId, `«${t!.title}» turniri bekor qilindi. ${t!.entryFeeStars} ⭐ hisobingizga qaytarildi.`).catch(() => {});
-    } catch (err) {
-      console.error('[tournament refund]', e.userId, (err as Error).message);
+    const charges = e.chargeIds.length ? e.chargeIds : [e.chargeId!];
+    let back = 0;
+    for (const ch of charges) {
+      total++;
+      try {
+        await api?.refundStarPayment(e.userId, ch);
+        await db.update(schema.payments).set({ status: 'refunded' }).where(eq(schema.payments.telegramChargeId, ch));
+        refunded++; back++;
+      } catch (err) {
+        console.error('[tournament refund]', e.userId, (err as Error).message);
+      }
     }
+    if (back) await api?.sendMessage(e.userId, `«${t!.title}» turniri bekor qilindi. ${back * t!.entryFeeStars} ⭐ hisobingizga qaytarildi.`).catch(() => {});
   }
-  return { refunded, paid: paid.length };
+  return { refunded, paid: total };
 }
 
 /** Har daqiqada: vaqti tugaganiga 3 daqiqa bo'lgan turnirlarni yakunlaydi (oxirgi boshlangan o'yinlar ulgurishi uchun) */

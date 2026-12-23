@@ -3,11 +3,11 @@ import { sequentialize } from '@grammyjs/runner';
 import { autoRetry } from '@grammyjs/auto-retry';
 import { eq } from 'drizzle-orm';
 import { encodeStartParam, getGame, miniAppLink, parseStartParam, SUPPORT_URL, SUPPORT_USERNAME } from '@bilimdon/shared';
-import { createGroupInvoiceLink, fmtDate, groupAccess, setGroupFree } from '../modules/groupAccess';
+import { activateCoinsPlan, bindLicense, createLicenseInvoiceLink, fmtDate, fmtDateTime, groupAccess, LicenseError, myLicenses, setAutoRenew, setGroupFree, type LicenseView } from '../modules/groupAccess';
 import { notifyPlayerJoined, sessionWebApp } from '../modules/invites';
 import { env, isAdmin } from '../config/env';
 import { db, schema } from '../db/client';
-import { upsertUser } from '../modules/users';
+import { getUser, upsertUser } from '../modules/users';
 import { registerReferral } from '../modules/referral';
 import { checkSubscription, type SubscriptionResult } from '../modules/subscription';
 import { getSetting } from '../modules/settings';
@@ -69,8 +69,8 @@ async function groupGate(ctx: Context): Promise<boolean> {
   if (Date.now() - last > 60_000) {
     paywallNoticeAt.set(ctx.chat.id, Date.now());
     await ctx.reply(
-      `🔒 <b>Guruh obunasi kerak</b>\nBu guruhda o'yinlarni davom ettirish uchun oylik obuna: <b>${a.price} ⭐</b> (30 kun, barcha o'yinlar).\nIstalgan a'zo to'lashi mumkin 👇`,
-      { parse_mode: 'HTML', reply_markup: new InlineKeyboard().url(`⭐ ${a.price} Stars — obunani ochish`, `https://t.me/${env.BOT_USERNAME}?start=${groupParam(ctx.chat.id)}`) },
+      `🔒 <b>Bu guruhda bot faol emas</b>\nBotni guruhda ishlatish: <b>${a.price} ⭐ / oy</b> yoki <b>${a.dailyCoins} tanga / kun</b>.\nGuruh egasi pastdagi tugma orqali yoqadi 👇`,
+      { parse_mode: 'HTML', reply_markup: new InlineKeyboard().url('🤖 Botni yoqish', `https://t.me/${env.BOT_USERNAME}?start=${groupParam(ctx.chat.id)}`) },
     ).catch(() => {});
   }
   return false;
@@ -173,6 +173,10 @@ export function createBot() {
     const { created } = await upsertUser(ctx.from);
     const gp = parseGroupParam(ctx.match);
     if (gp !== null && ctx.chat.type === 'private') return payForGroup(ctx, gp);
+    if (ctx.match === 'lic' && ctx.chat.type === 'private') return licenseMenu(ctx);
+    // startgroup=lic_<id>: bot litsenziya tugmasi orqali guruhga qo'shildi
+    const licM = /^lic_(\d+)$/.exec(ctx.match);
+    if (licM && isGroup(ctx)) return bindHere(ctx, Number(licM[1]));
     const sp = parseStartParam(ctx.match);
     if (sp.kind === 'referral') await registerReferral(sp.referrerId, ctx.from.id, created);
     if (!(await gate(ctx))) return;
@@ -188,7 +192,9 @@ export function createBot() {
     const kb = new InlineKeyboard();
     if (ctx.chat.type === 'private') kb.webApp('🎮 O\'ynash', env.WEBAPP_URL);
     else kb.url('🎮 O\'ynash', link({ kind: 'none' }));
-    kb.row().url('➕ Guruhga qo\'shish', `https://t.me/${env.BOT_USERNAME}?startgroup=play`).row().url('💬 Yordam', SUPPORT_URL);
+    kb.row().url('➕ Guruhga qo\'shish', `https://t.me/${env.BOT_USERNAME}?startgroup=play`);
+    if (ctx.chat.type === 'private' && (await getSetting('groupAccess')).enabled) kb.row().text('🤖 Botni o\'z guruhimda ishlatish', 'gl:menu');
+    kb.row().url('💬 Yordam', SUPPORT_URL);
     await ctx.reply(START_TEXT(esc(ctx.from.first_name)), { parse_mode: 'HTML', reply_markup: kb });
   });
 
@@ -200,30 +206,122 @@ export function createBot() {
     { parse_mode: 'HTML', reply_markup: new InlineKeyboard().url("💬 Supportga yozish", SUPPORT_URL) },
   ));
 
-  // ───────── Guruh obunasi ─────────
-  const payForGroup = async (ctx: Context, chatId: number) => {
-    const g = await db.query.groups.findFirst({ where: eq(schema.groups.id, chatId) });
-    if (!g) return void ctx.reply('Guruh topilmadi. Botni guruhga qo\'shing va u yerda /guruh yozing.');
-    const a = await groupAccess(chatId);
-    const status = a.kind === 'free' ? 'bepul (admin bergan)' : a.kind === 'off' ? "obuna talab qilinmaydi" : a.ok && a.until ? `${fmtDate(a.until)} gacha faol` : 'tugagan';
-    const link = await createGroupInvoiceLink(ctx.api, ctx.from!.id, chatId).catch(() => null);
-    if (!link) return void ctx.reply("To'lov havolasini yaratib bo'lmadi, keyinroq urinib ko'ring.");
+  // ───────── Botni o'z guruhida ishlatish (litsenziya) ─────────
+  const announceBound = async (ctx: Context, licId: number) => {
+    const l = (await myLicenses(ctx.from!.id)).find((x) => x.id === licId);
+    const next = l?.nextPayment ? `Keyingi to'lov: ${fmtDateTime(l.nextPayment)}` : l?.until ? `${fmtDateTime(l.until)} gacha faol` : '';
+    await ctx.reply(`✅ Bot shu guruhda faollashtirildi (${esc(ctx.from!.first_name)}).\n${next}\nIltimos, botni guruhda <b>admin</b> qiling — so'z o'yinlari javoblarni o'qishi uchun kerak.`, { parse_mode: 'HTML' }).catch(() => {});
+    await ctx.api.sendMessage(ctx.from!.id, `✅ «${esc('title' in ctx.chat! ? ctx.chat.title ?? '' : '')}» guruhiga ulandi. ${next}`, { parse_mode: 'HTML' }).catch(() => {});
+  };
+  const bindHere = async (ctx: Context, licId: number) => {
+    if (!ctx.from || !ctx.chat) return;
+    const b = await bindLicense(ctx.from.id, ctx.chat.id, licId).catch(() => null);
+    if (b) return announceBound(ctx, b.id);
+    const a = await groupAccess(ctx.chat.id);
+    if (a.ok && a.kind === 'paid') return; // allaqachon faol
+    await ctx.reply("Litsenziyani ulab bo'lmadi: u faol emas yoki boshqa guruhga ulangan. Botning shaxsiy chatida /guruhim ni oching.").catch(() => {});
+  };
+
+  const ADMIN_RIGHTS = 'delete_messages+pin_messages+invite_users';
+  const addToGroupUrl = (licId?: number) => `https://t.me/${env.BOT_USERNAME}?startgroup=${licId ? `lic_${licId}` : 'play'}&admin=${ADMIN_RIGHTS}`;
+  const licLine = (l: LicenseView) => {
+    const where = l.group ? `«${esc(l.group.title)}»` : '<i>guruhga ulanmagan</i>';
+    const plan = l.plan === 'stars' ? '⭐ Stars (oylik)' : '🪙 Tanga (kunlik)';
+    if (!l.active) return `🔴 ${where} — ${plan}, to'xtatilgan`;
+    const next = l.nextPayment ? `keyingi to'lov: <b>${fmtDateTime(l.nextPayment)}</b>` : `${fmtDateTime(l.until!)} gacha (keyin to'xtaydi)`;
+    return `🟢 ${where} — ${plan}, ${next}`;
+  };
+  /** Shaxsiy chat: narxlar, litsenziyalarim, to'lash va guruhga qo'shish tugmalari. groupId — aniq guruh uchun (guruhdagi tugmadan) */
+  const licenseMenu = async (ctx: Context, groupId?: number, edit = false) => {
+    if (!ctx.from) return;
+    const a = await groupAccess(groupId ?? 0);
+    const [lics, me] = await Promise.all([myLicenses(ctx.from.id), getUser(ctx.from.id)]);
+    const g = groupId ? await db.query.groups.findFirst({ where: eq(schema.groups.id, groupId) }) : null;
+    const lines = [
+      `🤖 <b>Botni o'z guruhingizda ishlatish</b>`,
+      a.kind === 'off' ? "\nHozir bot barcha guruhlarda bepul ishlaydi — to'lov shart emas. Botni guruhingizga qo'shing 👇" : '',
+      g ? `\nGuruh: <b>${esc(g.title)}</b>` : '',
+      `\nNarx: <b>${a.price} ⭐ / oy</b> (har oy avtomatik yangilanadi) yoki <b>${a.dailyCoins} tanga / kun</b> (har kuni 00:00 da hisobingizdan yechiladi; tanga yetmasa bot guruhda to'xtaydi).`,
+      `Sizning balansingiz: <b>${me?.coins ?? 0}</b> tanga.`,
+      `\n<b>Qanday ishlaydi:</b>\n1) To'lov turini tanlang\n2) «Guruhga qo'shish» tugmasi bilan botni guruhingizga qo'shing\n3) Botni guruhda <b>admin</b> qiling — o'yinlar ochiladi`,
+      lics.length ? `\n<b>Litsenziyalarim:</b>\n${lics.map(licLine).join('\n')}` : '',
+    ].filter(Boolean);
+    const gp = groupId ? `:${groupId}` : '';
+    const kb = new InlineKeyboard();
+    if (a.kind !== 'off') kb.text(`⭐ ${a.price} Stars / oy`, `gl:s${gp}`).text(`🪙 ${a.dailyCoins} tanga / kun`, `gl:c${gp}`).row();
+    for (const l of lics) {
+      if (l.active && !l.group) kb.url(`➕ Guruhga qo'shish (#${l.id})`, addToGroupUrl(l.id)).row();
+      if (l.plan === 'coins' && l.active) kb.text(l.autoRenew ? `⏹ Kunlik to'lovni to'xtatish (#${l.id})` : `▶️ Kunlik to'lovni yoqish (#${l.id})`, `gl:${l.autoRenew ? 'off' : 'on'}:${l.id}`).row();
+      if (l.plan === 'coins' && !l.active) kb.text(`▶️ Qayta yoqish (#${l.id}, ${a.dailyCoins} tanga)`, `gl:re:${l.id}`).row();
+    }
+    if (a.kind === 'off' || !lics.length) kb.url("➕ Botni guruhga qo'shish", addToGroupUrl()).row();
+    const opts = { parse_mode: 'HTML' as const, reply_markup: kb, link_preview_options: { is_disabled: true } };
+    if (edit) await ctx.editMessageText(lines.join('\n'), opts).catch(() => ctx.reply(lines.join('\n'), opts));
+    else await ctx.reply(lines.join('\n'), opts);
+  };
+  const licErr = async (ctx: Context, e: unknown) => {
+    if (e instanceof LicenseError) return void (await ctx.answerCallbackQuery({ text: e.message, show_alert: true }));
+    throw e;
+  };
+  bot.callbackQuery(/^gl:s(?::(-?\d+))?$/, async (ctx) => {
+    const gid = ctx.match[1] ? Number(ctx.match[1]) : undefined;
+    try {
+      const link = await createLicenseInvoiceLink(ctx.api, ctx.from.id, { groupId: gid });
+      await ctx.answerCallbackQuery();
+      await ctx.reply("⭐ Oylik obuna: to'lov tugmasini bosing. To'lovdan keyin botni guruhingizga qo'shish tugmasi chiqadi.", { reply_markup: new InlineKeyboard().url("⭐ To'lash", link) });
+    } catch (e) { await licErr(ctx, e); }
+  });
+  const coinsActivated = async (ctx: Context, licId: number) => {
+    const l = (await myLicenses(ctx.from!.id)).find((x) => x.id === licId);
+    const next = l?.nextPayment ? fmtDateTime(l.nextPayment) : '';
+    const kb = new InlineKeyboard();
+    if (l && !l.group) kb.url("➕ Botni guruhga qo'shish", addToGroupUrl(l.id));
     await ctx.reply(
-      `💳 <b>Guruh obunasi</b>\nGuruh: <b>${esc(g.title)}</b>\nHolati: ${status}\n\n` +
-      `Narxi: <b>${a.price} ⭐ / 30 kun</b> — guruhdagi barcha o'yinlar cheksiz.\nObuna har oy avtomatik yangilanadi, Telegram sozlamalarida istalgan vaqtda bekor qilasiz.`,
-      { parse_mode: 'HTML', reply_markup: new InlineKeyboard().url(`⭐ ${a.price} Stars bilan to'lash`, link) },
+      l?.group
+        ? `✅ «${esc(l.group.title)}» guruhida bot faollashdi.\nKeyingi to'lov: <b>${next}</b> (har kuni 00:00 da tanga yechiladi).`
+        : `✅ To'landi! Endi botni guruhingizga qo'shing va <b>admin</b> qiling 👇\nKeyingi to'lov: <b>${next}</b> (har kuni 00:00 da tanga yechiladi).`,
+      { parse_mode: 'HTML', reply_markup: kb },
     );
   };
+  bot.callbackQuery(/^gl:c(?::(-?\d+))?$/, async (ctx) => {
+    const gid = ctx.match[1] ? Number(ctx.match[1]) : undefined;
+    try {
+      const l = await activateCoinsPlan(ctx.from.id, { groupId: gid });
+      await ctx.answerCallbackQuery({ text: '✅ Faollashtirildi' });
+      await coinsActivated(ctx, l.id);
+    } catch (e) { await licErr(ctx, e); }
+  });
+  bot.callbackQuery(/^gl:re:(\d+)$/, async (ctx) => {
+    try {
+      const l = await activateCoinsPlan(ctx.from.id, { licenseId: Number(ctx.match[1]) });
+      await ctx.answerCallbackQuery({ text: '✅ Qayta yoqildi' });
+      await coinsActivated(ctx, l.id);
+    } catch (e) { await licErr(ctx, e); }
+  });
+  bot.callbackQuery(/^gl:(on|off):(\d+)$/, async (ctx) => {
+    try {
+      await setAutoRenew(ctx.from.id, Number(ctx.match[2]), ctx.match[1] === 'on');
+      await ctx.answerCallbackQuery({ text: ctx.match[1] === 'on' ? "Kunlik to'lov yoqildi" : "Kunlik to'lov to'xtatildi — bugun oxirigacha ishlaydi" });
+      await licenseMenu(ctx, undefined, true);
+    } catch (e) { await licErr(ctx, e); }
+  });
+  bot.callbackQuery('gl:menu', async (ctx) => { await ctx.answerCallbackQuery(); await licenseMenu(ctx); });
+  bot.command('guruhim', async (ctx) => {
+    if (isGroup(ctx)) return void ctx.reply("Bu sozlamalar shaxsiy chatda 👇", { reply_markup: new InlineKeyboard().url('🤖 Ochish', `https://t.me/${env.BOT_USERNAME}?start=lic`) });
+    await licenseMenu(ctx);
+  });
+  const payForGroup = (ctx: Context, chatId: number) => licenseMenu(ctx, chatId);
+
   bot.command('guruh', async (ctx) => {
     if (!isGroup(ctx) || !ctx.chat) return void ctx.reply("Bu buyruq guruhda ishlaydi: guruhda /guruh yozing.");
     const a = await groupAccess(ctx.chat.id);
     const text = a.kind === 'off' ? "✅ Bu guruhda o'yinlar bepul."
       : a.kind === 'free' ? '✅ Bu guruh bepul (hamkor guruh).'
-      : a.kind === 'trial' ? `🎁 Sinov muddati: ${fmtDate(a.until!)} gacha. Keyin oyiga ${a.price} ⭐.`
-      : a.kind === 'paid' ? `✅ Obuna faol: ${fmtDate(a.until!)} gacha.`
-      : `🔒 Obuna tugagan. Oyiga ${a.price} ⭐.`;
+      : a.kind === 'trial' ? `🎁 Sinov muddati: ${fmtDate(a.until!)} gacha. Keyin oyiga ${a.price} ⭐ yoki kuniga ${a.dailyCoins} tanga.`
+      : a.kind === 'paid' ? (a.plan === 'coins' ? `✅ Bot faol (kunlik tanga to'lovi). Keyingi to'lov: ${fmtDateTime(a.until!)}.` : `✅ Bot faol: ${fmtDate(a.until!)} gacha.`)
+      : `🔒 Bot faol emas. Oyiga ${a.price} ⭐ yoki kuniga ${a.dailyCoins} tanga.`;
     await ctx.reply(text, a.kind === 'off' || a.kind === 'free' ? {} : {
-      reply_markup: new InlineKeyboard().url(`⭐ Obuna (${a.price} Stars)`, `https://t.me/${env.BOT_USERNAME}?start=${groupParam(ctx.chat.id)}`),
+      reply_markup: new InlineKeyboard().url('🤖 Boshqarish / to\'lash', `https://t.me/${env.BOT_USERNAME}?start=${groupParam(ctx.chat.id)}`),
     });
   });
   /** Bot admini: guruhga bepul kirish berish (/tekin) yoki olib qo'yish (/tekin off) */
@@ -302,7 +400,9 @@ export function createBot() {
       const game = CHAT_GAMES.find((g) => g.slug === t.gameSlug);
       if (!game) return void ctx.reply("Bu turnir o'yini topilmadi.");
       const [spec, tm] = await Promise.all([game.build({ chatId, arg: '', rnd: seeded(t.seed) }), getSetting('timing')]);
-      await ctx.reply(`🏆 <b>${esc(t.title)}</b>\nBitta urinish — diqqat bilan o'ynang! Natija turnir jadvaliga yoziladi.`, { parse_mode: 'HTML' });
+      const left = t.allowed - t.attempt;
+      await ctx.reply(`🏆 <b>${esc(t.title)}</b>\n${t.attempt}-urinish${t.maxAttempts > 1 ? ` (jami ${t.maxAttempts} tagacha)` : ''} — eng yaxshi natijangiz jadvalga yoziladi.` +
+        (left > 0 ? `\nYana ${left} ta urinishingiz bor.` : t.entryFeeStars > 0 && t.allowed < t.maxAttempts ? `\nYana urinish kerak bo'lsa — ${t.entryFeeStars} ⭐.` : ''), { parse_mode: 'HTML' });
       await engine.start(chatId, {
         ...spec, tournamentId: t.id, pauseMs: tm.pauseSec * 1000,
         roundMs: (tm.answerSec[game.slug] ?? 3) * 1000, rounds: spec.rounds.map(({ ms: _ms, ...r }) => r),
@@ -436,6 +536,19 @@ export function createBot() {
   bot.on('message:successful_payment', async (ctx) => {
     const res = await fulfillPayment(ctx.from.id, ctx.message.successful_payment);
     if (res.duplicate || !res.product) return;
+    if ('license' in res && res.license) {
+      const l = res.license;
+      const next = l.paidUntil ? fmtDate(new Date(l.paidUntil)) : '';
+      if (l.groupId) {
+        const g = await db.query.groups.findFirst({ where: eq(schema.groups.id, l.groupId) });
+        await ctx.reply(`⭐ Rahmat! «${esc(g?.title ?? 'Guruh')}» guruhida bot faol.\nKeyingi to'lov sanasi: <b>${next}</b> (avtomatik).`, { parse_mode: 'HTML' });
+        await ctx.api.sendMessage(l.groupId, `✅ Bot faollashtirildi. Keyingi to'lov: ${next}. O'yinlar ochiq 🎮`).catch(() => {});
+      } else {
+        await ctx.reply(`⭐ Rahmat! To'lov qabul qilindi.\nEndi botni guruhingizga qo'shing va <b>admin</b> qiling 👇\nKeyingi to'lov sanasi: <b>${next}</b> (har oy avtomatik).`,
+          { parse_mode: 'HTML', reply_markup: new InlineKeyboard().url("➕ Botni guruhga qo'shish", addToGroupUrl(l.id)) });
+      }
+      return;
+    }
     if ('groupId' in res && res.groupId) {
       const until = res.paidUntil ? fmtDate(new Date(res.paidUntil)) : '';
       await ctx.reply(`⭐ Rahmat! Guruh obunasi ${until} gacha faol.`);
@@ -443,7 +556,7 @@ export function createBot() {
       return;
     }
     if ('tournamentId' in res && res.tournamentId) {
-      await ctx.reply(`⭐ Rahmat! Siz turnir qatnashchisisiz. Turnir boshlangach o'ynash tugmasini bosing.`, {
+      await ctx.reply(`⭐ Rahmat! Turnirda yangi urinish ochildi. Turnir boshlangach o'ynash tugmasini bosing — eng yaxshi natijangiz hisoblanadi.`, {
         reply_markup: new InlineKeyboard().url("🏆 Turnirni ochish", link({ kind: 'tournament', id: res.tournamentId })),
       });
       return;
@@ -459,9 +572,19 @@ export function createBot() {
     const st = ctx.myChatMember.new_chat_member.status;
     if (isGroup(ctx) && ctx.chat) {
       await db.update(schema.groups).set({ isActive: st !== 'left' && st !== 'kicked' }).where(eq(schema.groups.id, ctx.chat.id));
-      if (st === 'member' || st === 'administrator') {
+      const old = ctx.myChatMember.old_chat_member.status;
+      if ((st === 'member' || st === 'administrator') && (old === 'left' || old === 'kicked')) {
+        // kim qo'shdi — litsenziyasi bo'lsa shu guruhga ulanadi
+        await db.update(schema.groups).set({ addedBy: ctx.from.id }).where(eq(schema.groups.id, ctx.chat.id)).catch(() => {});
+        const bound = await bindLicense(ctx.from.id, ctx.chat.id).catch(() => null);
+        if (bound) await announceBound(ctx, bound.id);
+      }
+      if (st === 'administrator' && old !== 'administrator') {
+        await ctx.reply("✅ Rahmat, endi men adminman — barcha o'yinlar to'liq ishlaydi. Boshlash: /quiz").catch(() => {});
+      }
+      if ((st === 'member' || st === 'administrator') && (old === 'left' || old === 'kicked')) {
         const a = await groupAccess(ctx.chat.id).catch(() => null);
-        const paid = a && a.kind === 'trial' && a.until ? `\n🎁 Bepul sinov: ${fmtDate(a.until)} gacha, keyin oyiga ${a.price} ⭐ (/guruh).` : a && a.kind === 'expired' ? `\n🔒 O'yinlar uchun guruh obunasi kerak: oyiga ${a.price} ⭐ (/guruh).` : '';
+        const paid = a && a.kind === 'trial' && a.until ? `\n🎁 Bepul sinov: ${fmtDate(a.until)} gacha, keyin oyiga ${a.price} ⭐ yoki kuniga ${a.dailyCoins} tanga (/guruh).` : a && a.kind === 'expired' ? `\n🔒 Bot ishlashi uchun guruh egasi uni yoqishi kerak: oyiga ${a.price} ⭐ yoki kuniga ${a.dailyCoins} tanga (/guruh).` : '';
         await ctx.reply(`Salom! 👋 Men guruhingizda viktorina va o'yinlar o'tkazaman.\nBoshlash: /quiz, /bayroq, /soztop, /zanjir, /shaxmat, /shashka, /billiard\nSo'z o'yinlari uchun meni guruhda <b>admin</b> qiling — shunda javoblaringizni o'qiy olaman.\nGuruhingiz endi <b>Guruhlar ligasi</b>da qatnashadi 🏆${paid}`, { parse_mode: 'HTML' }).catch(() => {});
       }
     }

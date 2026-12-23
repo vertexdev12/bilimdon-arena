@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { and, asc, eq, sql, count } from 'drizzle-orm';
+import { and, asc, desc, eq, lt, sql, count } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import { GAMES, miniAppLink, parseStartParam, getGame } from '@bilimdon/shared';
 import { env, isAdmin } from '../config/env';
@@ -19,6 +19,9 @@ import { referralStats } from '../modules/referral';
 import { createStarsInvoiceLink, createTournamentInvoiceLink, getStarsProducts } from '../modules/payments';
 import { getTournament, joinFree, listForUser, publicView, standings } from '../modules/tournaments';
 import { tgApi } from '../modules/telegramApi';
+import { claimQuest, listQuests } from '../modules/quests';
+import { activateCoinsPlan, createLicenseInvoiceLink, myLicenses, setAutoRenew, unbindLicense } from '../modules/groupAccess';
+import { getSetting } from '../modules/settings';
 import { rooms } from '../realtime/rooms';
 
 const bad = (msg: string, statusCode = 400) => Object.assign(new Error(msg), { statusCode });
@@ -114,6 +117,44 @@ export async function registerRoutes(app: FastifyInstance) {
     return { period: ['global', 'game', 'game_best'].includes(q.scope) ? 'all' : weekKey(), rows: await top({ scope: q.scope, gameSlug: q.game, groupId: q.groupId }) };
   });
   /** Guruhlarim: o'zim o'ynagan guruhlar reytingi (barcha vaqt) + umumiy reytingdagi o'rnim */
+  // ───────── Botni o'z guruhida ishlatish (litsenziya) ─────────
+  const licAddUrl = (id?: number) => `https://t.me/${env.BOT_USERNAME}?startgroup=${id ? `lic_${id}` : 'play'}&admin=delete_messages+pin_messages+invite_users`;
+  const licView = async (userId: number) => {
+    const cfg = await getSetting('groupAccess');
+    const lics = await myLicenses(userId);
+    return {
+      enabled: cfg.enabled, monthlyStars: cfg.monthlyStars, dailyCoins: cfg.dailyCoins, trialDays: cfg.trialDays, addUrl: licAddUrl(),
+      licenses: lics.map((l) => ({ ...l, addUrl: l.active && !l.group ? licAddUrl(l.id) : null })),
+    };
+  };
+  app.get('/api/licenses', async (req) => {
+    const { user } = await requireAuth(req);
+    return { coins: user.coins, ...(await licView(user.id)) };
+  });
+  app.post('/api/licenses/stars', async (req) => {
+    const { user } = await requireAuth(req);
+    const b = z.object({ licenseId: z.number().int().optional() }).parse(req.body ?? {});
+    return { invoiceLink: await createLicenseInvoiceLink(tgApi, user.id, b) };
+  });
+  app.post('/api/licenses/coins', async (req) => {
+    const { user } = await requireAuth(req);
+    const b = z.object({ licenseId: z.number().int().optional() }).parse(req.body ?? {});
+    await activateCoinsPlan(user.id, b);
+    const u = await db.query.users.findFirst({ where: eq(schema.users.id, user.id) });
+    return { coins: u?.coins ?? 0, ...(await licView(user.id)) };
+  });
+  app.post('/api/licenses/:id/auto', async (req) => {
+    const { user } = await requireAuth(req);
+    const id = z.coerce.number().int().parse((req.params as { id: string }).id);
+    await setAutoRenew(user.id, id, z.object({ on: z.boolean() }).parse(req.body).on);
+    return licView(user.id);
+  });
+  app.post('/api/licenses/:id/unbind', async (req) => {
+    const { user } = await requireAuth(req);
+    await unbindLicense(user.id, z.coerce.number().int().parse((req.params as { id: string }).id));
+    return licView(user.id);
+  });
+
   app.get('/api/groups/mine', async (req) => {
     const { user } = await requireAuth(req);
     const [groups, me] = await Promise.all([myGroups(user.id), globalRank(user.id)]);
@@ -133,14 +174,34 @@ export async function registerRoutes(app: FastifyInstance) {
   });
   app.get('/api/quests', async (req) => {
     const { user } = await requireAuth(req);
-    const day = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
-    const dp = await db.query.dailyProgress.findFirst({ where: and(eq(schema.dailyProgress.userId, user.id), eq(schema.dailyProgress.day, day)) });
+    return { streakDays: user.streakDays, quests: await listQuests(user.id) };
+  });
+  app.post('/api/quests/claim', async (req) => {
+    const { user } = await requireAuth(req);
+    const { id } = z.object({ id: z.string().max(32) }).parse(req.body);
+    const r = await claimQuest(tgApi, user.id, id);
+    return { coins: r.balance, quests: await listQuests(user.id) };
+  });
+
+  // ───────── Hisob tarixi: tangalar (kirim/chiqim) va Stars to'lovlari ─────────
+  app.get('/api/history', async (req) => {
+    const { user } = await requireAuth(req);
+    const q = z.object({ before: z.coerce.number().int().optional() }).parse(req.query);
+    const coins = await db.select().from(schema.coinTransactions)
+      .where(q.before ? and(eq(schema.coinTransactions.userId, user.id), lt(schema.coinTransactions.id, q.before)) : eq(schema.coinTransactions.userId, user.id))
+      .orderBy(desc(schema.coinTransactions.id)).limit(50);
+    const stars = q.before ? [] : await db.select().from(schema.payments).where(eq(schema.payments.userId, user.id)).orderBy(desc(schema.payments.id)).limit(50);
+    const [tot] = await db.select({
+      earned: sql<number>`coalesce(sum(case when ${schema.coinTransactions.amount} > 0 then ${schema.coinTransactions.amount} end), 0)::int`,
+      spent: sql<number>`coalesce(-sum(case when ${schema.coinTransactions.amount} < 0 then ${schema.coinTransactions.amount} end), 0)::int`,
+    }).from(schema.coinTransactions).where(eq(schema.coinTransactions.userId, user.id));
+    const [st] = await db.select({ n: sql<number>`coalesce(sum(${schema.payments.stars}) filter (where ${schema.payments.status} = 'paid'), 0)::int` })
+      .from(schema.payments).where(eq(schema.payments.userId, user.id));
     return {
-      streakDays: user.streakDays,
-      quests: [
-        { id: 'play3', title: '3 ta o\'yin o\'ynang', progress: Math.min(dp?.gamesPlayed ?? 0, 3), goal: 3, reward: 30 },
-        { id: 'daily_word', title: 'Kunlik so\'zni toping', progress: dp?.wordSolved ? 1 : 0, goal: 1, reward: 20 },
-      ],
+      balance: user.coins, earned: tot?.earned ?? 0, spent: tot?.spent ?? 0, starsSpent: st?.n ?? 0,
+      coins: coins.map((c) => ({ id: c.id, amount: c.amount, balanceAfter: c.balanceAfter, reason: c.reason, refType: c.refType, refId: c.refId, at: c.createdAt })),
+      stars: stars.map((p) => ({ id: p.id, stars: p.stars, product: p.product, status: p.status, recurring: p.isRecurring, at: p.createdAt })),
+      hasMore: coins.length === 50,
     };
   });
 
@@ -186,9 +247,11 @@ export async function registerRoutes(app: FastifyInstance) {
     const t = await getTournament(id);
     if (!t) throw bad('Turnir topilmadi', 404);
     const rows = await standings(id, 100);
-    const me = rows.find((r) => r.userId === user.id);
+    const e = await db.query.tournamentEntries.findFirst({ where: and(eq(schema.tournamentEntries.tournamentId, id), eq(schema.tournamentEntries.userId, user.id)) });
     return {
-      tournament: publicView(t, { players: rows.length, me: me ? { joined: true, played: me.played, score: me.score, place: me.place } : { joined: false, played: false, score: 0, place: null } }),
+      tournament: publicView(t, { players: rows.length, me: e
+        ? { joined: true, played: e.played, score: e.score, place: e.place, attempts: e.attempts, allowedAttempts: e.allowedAttempts }
+        : { joined: false, played: false, score: 0, place: null, attempts: 0, allowedAttempts: 0 } }),
       standings: rows.map(({ rank, userId, name, score, timeMs }) => ({ rank, id: userId, name, score, timeMs })),
       playLink: `https://t.me/${env.BOT_USERNAME}?start=t_${id}`,
     };

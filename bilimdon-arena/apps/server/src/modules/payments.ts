@@ -12,7 +12,7 @@ import { db, schema } from '../db/client';
 import { changeCoins } from './coins';
 import { addPremiumDays, getUser } from './users';
 import { getSetting } from './settings';
-import { GROUP_SKU, extendGroup } from './groupAccess';
+import { GROUP_SKU, LICENSE_SKU, extendGroup, fulfillLicensePurchase, validateLicensePurchase } from './groupAccess';
 import { TOURNAMENT_SKU, fulfillTournamentPurchase, tournamentProduct, tournamentSku, validateTournamentPurchase } from './tournaments';
 
 export interface StarsProduct {
@@ -79,6 +79,7 @@ export async function validatePreCheckout(payload: string, totalAmount: number, 
   if (currency !== 'XTR') return 'Faqat Telegram Stars qabul qilinadi';
   const { sku, buyerId, giftToId } = parsePayload(payload);
   if (buyerId !== fromId) return 'To\'lovchi mos emas';
+  if (sku === LICENSE_SKU) return giftToId ? validateLicensePurchase(fromId, giftToId, totalAmount) : 'Litsenziya topilmadi';
   if (giftToId && sku !== GROUP_SKU && !(await getUser(giftToId))) return "Sovg'a oluvchi topilmadi";
   if (TOURNAMENT_SKU.test(sku)) return validateTournamentPurchase(sku, fromId, totalAmount);
   if (sku === GROUP_SKU) {
@@ -102,6 +103,16 @@ export async function fulfillPayment(fromId: number, sp: SuccessfulPayment) {
     if (!inserted.length) return { duplicate: true, product: undefined };
     const t = await fulfillTournamentPurchase(sku, buyerId, sp.telegram_payment_charge_id);
     return { duplicate: false, product: t ? { sku, title: t.title, description: t.description, stars: t.stars } : undefined, target: buyerId, tournamentId: t?.t.id };
+  }
+  if (sku === LICENSE_SKU && giftToId) {
+    // botni o'z guruhida ishlatish (oylik yangilanishlar ham shu yerga keladi — har biri +30 kun)
+    const inserted = await db.insert(schema.payments).values({
+      userId: fromId, telegramChargeId: sp.telegram_payment_charge_id, payload: sp.invoice_payload, product: sku, stars: sp.total_amount,
+      isRecurring: !!sp.is_recurring, subscriptionExpiresAt: sp.subscription_expiration_date ? new Date(sp.subscription_expiration_date * 1000) : null,
+    }).onConflictDoNothing().returning();
+    if (!inserted.length) return { duplicate: true, product: undefined };
+    const l = await fulfillLicensePurchase(giftToId);
+    return { duplicate: false, product: { sku, title: 'Botni guruhingizda ishlatish', description: '', stars: sp.total_amount }, target: buyerId, license: l };
   }
   if (sku === GROUP_SKU && giftToId) {
     // guruh obunasi (oylik yangilanishlar ham shu yerga keladi — har biri +30 kun)

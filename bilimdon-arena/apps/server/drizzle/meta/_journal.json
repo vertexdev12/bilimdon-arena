@@ -29,6 +29,13 @@
       "when": 1798012110948,
       "tag": "0003_shop_groups_security",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798024305865,
+      "tag": "0004_licenses_tasks_attempts",
+      "breakpoints": true
     }
   ]
 }

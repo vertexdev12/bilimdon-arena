@@ -50,8 +50,28 @@ export const groups = pgTable('groups', {
   paidUntil: timestamp('paid_until', { withTimezone: true }),
   /** Admin bergan bepul kirish (hamkor guruhlar) */
   isFree: boolean('is_free').notNull().default(false),
+  /** botni guruhga qo'shgan foydalanuvchi */
+  addedBy: tgId('added_by'),
   createdAt: createdAt(),
 });
+
+/**
+ * Guruh litsenziyasi: foydalanuvchi botni O'Z guruhida ishlatish uchun to'laydi.
+ * plan='stars' — oylik Stars obunasi (paidUntil gacha); plan='coins' — har kuni 00:00 da tanga yechiladi.
+ * groupId bo'sh bo'lsa — to'langan, lekin hali guruhga ulanmagan (bot guruhga qo'shilganda ulanadi).
+ */
+export const groupLicenses = pgTable('group_licenses', {
+  id: serial('id').primaryKey(),
+  ownerId: tgId('owner_id').notNull().references(() => users.id),
+  groupId: tgId('group_id').unique(),
+  plan: text('plan').notNull(), // stars | coins
+  paidUntil: timestamp('paid_until', { withTimezone: true }),
+  /** coins: oxirgi yechilgan kun (Toshkent vaqti) — shu kun 23:59 gacha faol */
+  paidDay: date('paid_day'),
+  /** coins: har kuni avtomatik yechish */
+  autoRenew: boolean('auto_renew').notNull().default(true),
+  createdAt: createdAt(),
+}, (t) => [index('group_licenses_owner_idx').on(t.ownerId)]);
 
 export const groupMembers = pgTable('group_members', {
   groupId: tgId('group_id').notNull().references(() => groups.id, { onDelete: 'cascade' }),
@@ -187,7 +207,9 @@ export const tournaments = pgTable('tournaments', {
   /** savollar to'plami uchun seed — hamma qatnashchiga bir xil savollar */
   seed: integer('seed').notNull().default(0),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
-  prizes: jsonb('prizes').$type<{ place: number; coins?: number; premiumDays?: number; item?: string }[]>().notNull().default([]),
+  prizes: jsonb('prizes').$type<{ place: number; coins?: number; premiumDays?: number; stars?: number; item?: string }[]>().notNull().default([]),
+  /** bitta o'yinchi uchun maksimal urinishlar (1–5); eng yaxshi natija hisoblanadi */
+  maxAttempts: integer('max_attempts').notNull().default(5),
   boostsAllowed: boolean('boosts_allowed').notNull().default(false), // rasmiy turnirlarda adolat
   // homiy / o'quv markazi brendlash
   sponsorName: text('sponsor_name'),
@@ -206,6 +228,12 @@ export const tournamentEntries = pgTable('tournament_entries', {
   played: boolean('played').notNull().default(false),
   /** Stars bilan kirgan bo'lsa — qaytarish (refund) uchun */
   chargeId: text('charge_id'),
+  /** ishlatilgan urinishlar */
+  attempts: integer('attempts').notNull().default(0),
+  /** ruxsat etilgan urinishlar (pullik turnirda har to'lov +1, maksimum tournaments.maxAttempts) */
+  allowedAttempts: integer('allowed_attempts').notNull().default(1),
+  /** barcha Stars to'lovlari (bekor qilinsa qaytarish uchun) */
+  chargeIds: jsonb('charge_ids').$type<string[]>().notNull().default([]),
   place: integer('place'),
   joinedAt: createdAt(),
 }, (t) => [primaryKey({ columns: [t.tournamentId, t.userId] })]);
@@ -304,3 +332,33 @@ export const dailyProgress = pgTable('daily_progress', {
   wordHints: jsonb('word_hints').$type<number[]>().notNull().default([]),
   questsClaimed: jsonb('quests_claimed').$type<string[]>().notNull().default([]),
 }, (t) => [primaryKey({ columns: [t.userId, t.day] })]);
+
+// ───────────────────────── Vazifalar va sovrinlar ─────────────────────────
+/** Admin qo'shgan "kanalga obuna bo'ling" vazifalari (bir martalik mukofot) */
+export const channelTasks = pgTable('channel_tasks', {
+  id: serial('id').primaryKey(),
+  chatId: tgId('chat_id').notNull(),
+  title: text('title').notNull(),
+  url: text('url').notNull(),
+  rewardCoins: integer('reward_coins').notNull().default(50),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: createdAt(),
+});
+
+export const channelTaskClaims = pgTable('channel_task_claims', {
+  taskId: integer('task_id').notNull().references(() => channelTasks.id, { onDelete: 'cascade' }),
+  userId: tgId('user_id').notNull().references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.taskId, t.userId] })]);
+
+/** Turnirdagi Telegram Stars sovrinlari: bot Stars'ni avtomatik o'tkaza olmaydi — admin to'laydi va belgilaydi */
+export const starPrizes = pgTable('star_prizes', {
+  id: serial('id').primaryKey(),
+  userId: tgId('user_id').notNull().references(() => users.id),
+  tournamentId: integer('tournament_id').notNull().references(() => tournaments.id),
+  place: integer('place').notNull(),
+  stars: integer('stars').notNull(),
+  status: text('status').notNull().default('pending'), // pending | paid
+  paidAt: timestamp('paid_at', { withTimezone: true }),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex('star_prizes_uq').on(t.tournamentId, t.userId)]);

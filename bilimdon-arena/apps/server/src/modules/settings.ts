@@ -21,6 +21,8 @@ export interface SettingsMap {
   groupAccess: {
     enabled: boolean;
     monthlyStars: number;
+    /** botni guruhda ishlatish: kunlik tanga narxi (har kuni 00:00 da yechiladi) */
+    dailyCoins: number;
     /** yangi guruhga bepul sinov kunlari */
     trialDays: number;
   };
@@ -46,7 +48,7 @@ export const TIMED_GAMES = ['quiz', 'bayroq', 'matematika', 'soz', 'maqol', 'emo
 export const DEFAULT_SETTINGS: SettingsMap = {
   subscription: { enabled: false, exemptTelegramPremium: false, exemptAppPremium: true, checkInGroups: false },
   economy: { dailyCoinCap: 500, referralRewardCoins: 100, premiumMonthlyStars: 150 },
-  groupAccess: { enabled: false, monthlyStars: 100, trialDays: 3 },
+  groupAccess: { enabled: false, monthlyStars: 100, dailyCoins: 100, trialDays: 3 },
   timing: { answerSec: Object.fromEntries(TIMED_GAMES.map((g) => [g, 3])), pauseSec: 3, voteSec: 12, soztopSec: 120, zanjirTurnSec: 20, zanjirJoinSec: 40 },
 };
 

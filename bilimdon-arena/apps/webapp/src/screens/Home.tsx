@@ -5,7 +5,7 @@ import { api, type Me, type Quest, type LbRow } from '../lib/api';
 import { Emblem } from '../components/Emblem';
 import { Coin } from '../components/Coin';
 import { BADGES, SUPPORT_URL } from '@bilimdon/shared';
-import { openLink } from '../lib/telegram';
+import { haptic, openLink } from '../lib/telegram';
 
 const DUELS = ['shaxmat', 'shashka', 'billiard', 'xo'];
 import type { Overlay } from '../App';
@@ -13,11 +13,21 @@ import type { Overlay } from '../App';
 interface Live { online: number; sessions: { id: string; gameSlug: string; status: string }[] }
 interface Refs { invited: number; qualified: number; pending: { games: number; seconds: number }[] }
 
-export function Home({ me, open, goTab }: { me: Me; open: (o: Overlay) => void; goTab: (t: 'groups') => void }) {
+export function Home({ me, open, goTab, onCoins }: { me: Me; open: (o: Overlay) => void; goTab: (t: 'groups') => void; onCoins: (coins: number) => void }) {
   const [quests, setQuests] = useState<Quest[]>([]);
   const [live, setLive] = useState<Live | null>(null);
   const [league, setLeague] = useState<LbRow[]>([]);
   const [refs, setRefs] = useState<Refs | null>(null);
+  const [qMsg, setQMsg] = useState('');
+  const [busy, setBusy] = useState('');
+  const claim = async (q: Quest) => {
+    setBusy(q.id); setQMsg('');
+    try {
+      const r = await api<{ coins: number; quests: Quest[] }>('/api/quests/claim', { method: 'POST', body: { id: q.id } });
+      setQuests(r.quests); onCoins(r.coins); haptic.success(); setQMsg(`+${q.reward} tanga olindi!`);
+    } catch (e) { haptic.error(); setQMsg((e as Error).message); }
+    setBusy('');
+  };
   useEffect(() => {
     api<{ quests: Quest[] }>('/api/quests').then((r) => setQuests(r.quests)).catch(() => {});
     api<Live>('/api/sessions/live').then(setLive).catch(() => {});
@@ -32,7 +42,7 @@ export function Home({ me, open, goTab }: { me: Me; open: (o: Overlay) => void; 
     <div className="screen">
       <header className="topbar">
         <Emblem level={u.level} frame={u.frame} size={48} />
-        <span className="coin-pill" aria-label={`${u.coins} tanga`}><Coin size={30} />{u.coins.toLocaleString('uz')} <small>tanga</small></span>
+        <button className="coin-pill" aria-label={`${u.coins} tanga — tarixni ko'rish`} onClick={() => open({ kind: 'history' })}><Coin size={30} />{u.coins.toLocaleString('uz')} <small>tanga</small></button>
         <div className="xp-stat"><b>{u.xp}</b><small>ball</small></div>
       </header>
       <h1 className="hello">{u.firstName}{u.badge && BADGES[u.badge] && <span className="badge-mark" title="Nishon"> {BADGES[u.badge]}</span>}{u.isPremium && <span className="vip" title="Premium">Bilimdon</span>}</h1>
@@ -66,6 +76,12 @@ export function Home({ me, open, goTab }: { me: Me; open: (o: Overlay) => void; 
 
       <TournamentList open={open} />
 
+      <button className="support-card mygroup-card" onClick={() => open({ kind: 'mygroup' })}>
+        <span className="big" aria-hidden>🤖</span>
+        <span className="grow"><b>Botni o'z guruhingizda ishlating</b><small className="muted">Guruhingizga qo'shing — viktorina, So'z top, zanjir va duellar. To'lov va keyingi to'lov sanasi shu yerda.</small></span>
+        <span aria-hidden>›</span>
+      </button>
+
       <button className="home-arcade" onClick={() => open({ kind: 'bolta' })}>
         <span className="emoji" aria-hidden>🪓</span>
         <div className="grow">
@@ -77,15 +93,29 @@ export function Home({ me, open, goTab }: { me: Me; open: (o: Overlay) => void; 
 
       {!!quests.length && (
         <section>
-          <h3>Kunlik vazifalar</h3>
+          <h3>Vazifalar <small className="muted">bajaring va tanga oling</small></h3>
           <ul className="list">
-            {quests.map((q) => (
-              <li key={q.id} className="row">
-                <div className="grow"><div>{q.title}</div><div className="progress"><i style={{ width: `${(q.progress / q.goal) * 100}%` }} /></div></div>
-                <span className="reward">+{q.reward}</span>
-              </li>
-            ))}
+            {quests.map((q) => {
+              const done = q.progress >= q.goal;
+              return (
+                <li key={q.id} className={q.claimed ? 'row quest done' : 'row quest'}>
+                  <span className="emoji" aria-hidden>{q.kind === 'channel' ? '📢' : q.id === 'daily_word' ? '🔤' : '🎮'}</span>
+                  <div className="grow"><div>{q.title}</div>
+                    {q.kind !== 'channel' && <div className="progress"><i style={{ width: `${(q.progress / q.goal) * 100}%` }} /></div>}
+                  </div>
+                  <span className="reward"><Coin size={16} />+{q.reward}</span>
+                  {q.claimed ? <span className="quest-ok" aria-label="Olingan">✓</span>
+                    : q.kind === 'channel' ? (
+                      <span className="quest-actions">
+                        <button className="btn small ghost" onClick={() => q.url && openLink(q.url)}>Obuna</button>
+                        <button className="btn small" disabled={busy === q.id} onClick={() => claim(q)}>Tekshirish</button>
+                      </span>
+                    ) : <button className="btn small" disabled={!done || busy === q.id} onClick={() => claim(q)}>{done ? 'Olish' : `${q.progress}/${q.goal}`}</button>}
+                </li>
+              );
+            })}
           </ul>
+          {qMsg && <p className="toast" role="status">{qMsg}</p>}
         </section>
       )}
 
