@@ -14,6 +14,7 @@ import { Duel, OnlineGame } from './games/GameView';
 import { BoltaGame } from './games/BoltaGame';
 import { Admin } from './screens/Admin';
 import { TournamentView } from './screens/Tournaments';
+import { setSkins } from './lib/skins';
 
 export type Overlay =
   | { kind: 'daily' }
@@ -25,6 +26,7 @@ export type Overlay =
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
+  useEffect(() => { setSkins(me?.user.skins); }, [me?.user.skins]);
   const [err, setErr] = useState('');
   const [tab, setTab] = useState<Tab>('home');
   const [overlay, setOverlay] = useState<Overlay | null>(null);
@@ -88,7 +90,7 @@ export function App() {
       {tab === 'games' && <Games favorites={me.user.favoriteGames} open={setOverlay} />}
       {tab === 'groups' && <Groups />}
       {tab === 'rating' && <Leaderboard />}
-      {tab === 'shop' && <Shop onCoins={(coins) => setMe({ ...me, user: { ...me.user, coins } })} />}
+      {tab === 'shop' && <Shop me={me} onMe={(patch) => setMe({ ...me, user: { ...me.user, ...patch } })} />}
       <BottomNav tab={tab} onChange={setTab} />
     </div>
   );

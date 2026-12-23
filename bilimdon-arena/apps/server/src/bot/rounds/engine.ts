@@ -35,11 +35,14 @@ interface ActiveGame {
   message: SentRef | null;
   answers: Map<number, Answer>;
   textWinner: { userId: number; ms: number } | null;
+  textTries: Map<number, number>;
   players: Map<number, Tally>;
   timer: ReturnType<typeof setTimeout> | null;
 }
 
 export class UserError extends Error {}
+
+const MAX_TEXT_TRIES = 6;
 
 const displayName = (u: UserRef) => [u.first_name, u.last_name].filter(Boolean).join(' ').slice(0, 32) || 'Foydalanuvchi';
 
@@ -63,7 +66,7 @@ export class RoundEngine {
     if (!spec.rounds.length) throw new UserError("Savollar topilmadi.");
     const g: ActiveGame = {
       token: Math.random().toString(36).slice(2, 8), chatId, spec, index: -1, startedAt: this.now(), roundStartedAt: 0,
-      roundOpen: false, message: null, answers: new Map(), textWinner: null, players: new Map(), timer: null,
+      roundOpen: false, message: null, answers: new Map(), textWinner: null, textTries: new Map(), players: new Map(), timer: null,
     };
     this.games.set(chatId, g);
     try {
@@ -105,6 +108,10 @@ export class RoundEngine {
     const g = this.games.get(chatId);
     const r = g?.spec.rounds[g.index];
     if (!g || r?.kind !== 'text' || !g.roundOpen || g.textWinner) return false;
+    // Bitta savolga bir kishidan ko'pi bilan 6 ta taxmin (spam bilan javobni terib topishga qarshi)
+    const tries = (g.textTries.get(user.id) ?? 0) + 1;
+    g.textTries.set(user.id, tries);
+    if (tries > MAX_TEXT_TRIES) return false;
     const guess = normalizeUz(text);
     if (!r.answers.some((a) => normalizeUz(a) === guess)) return false;
     const ms = Math.min(this.now() - g.roundStartedAt, roundMs(g.spec, r));
@@ -137,6 +144,7 @@ export class RoundEngine {
     const r = g.spec.rounds[g.index]!;
     g.answers = new Map();
     g.textWinner = null;
+    g.textTries = new Map();
     const html = roundHtml(g.spec, g.index);
     const buttons = r.kind === 'choice' ? choiceButtons(r, (i) => `q:${g.token}:${g.index}:${i}`) : undefined;
     const photo = r.kind === 'choice' && r.photo ? { url: r.photo.url, fallbackHtml: `${html}\n\n${r.photo.fallback}` } : undefined;

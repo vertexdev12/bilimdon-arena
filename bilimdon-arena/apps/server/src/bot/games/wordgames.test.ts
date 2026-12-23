@@ -24,6 +24,7 @@ describe("So'z top", () => {
   it('has 1000+ words', () => expect(KROKODIL_WORDS.length).toBeGreaterThanOrEqual(1000));
 
   it('only the leader sees the word; a correct guess scores and passes the lead', async () => {
+    vi.useFakeTimers();
     const f = fake();
     const finished: unknown[] = [];
     const g = new SozTop({ transport: f.transport, pool: async () => [{ word: "o'rmon", topic: 'Tabiat' }], roundMs: async () => 60_000, onFinish: async (_c, s) => { finished.push(s); } });
@@ -34,6 +35,7 @@ describe("So'z top", () => {
     expect(seen.alert).toBe(true);
     expect(seen.text).toContain("O'RMON");
     expect(await g.answerText(-1, u(2), 'daraxt')).toBe(false);
+    await vi.advanceTimersByTimeAsync(5000);
     expect(await g.answerText(-1, u(2), 'O‘rmon!')).toBe(true); // apostrof va tinish belgisi farqi
     expect(f.sent.some((m) => m.html.includes('U2') && m.html.includes('topdi'))).toBe(true);
     // endi 2-o'yinchi boshlovchi: yangi raund tugmasi unga tegishli
@@ -41,6 +43,19 @@ describe("So'z top", () => {
     expect((await g.button(-1, u(2), `st:${tokenOf(next)}:see`)).alert).toBe(true);
     await g.stop(-1);
     expect(finished[0]).toEqual([{ userId: 2, name: 'U2', points: 2 }, { userId: 1, name: 'U1', points: 1 }]);
+  });
+
+  it('no points when guessed instantly (collusion)', async () => {
+    const f = fake();
+    const finished: unknown[] = [];
+    const g = new SozTop({ transport: f.transport, pool: async () => [{ word: 'olma', topic: 'T' }], roundMs: async () => 60_000, onFinish: async (_c, s) => { finished.push(s); } });
+    await g.start(-1, u(1));
+    const round = f.sent.find((m) => m.buttons)!;
+    await g.button(-1, u(1), `st:${tokenOf(round)}:see`);
+    expect(await g.answerText(-1, u(2), 'olma')).toBe(true);
+    expect(f.sent.some((m) => m.html.includes('ball berilmadi'))).toBe(true);
+    await g.stop(-1);
+    expect(finished[0] ?? []).toEqual([]);
   });
 
   it('leader saying the word replaces it; timeout offers the lead to anyone', async () => {

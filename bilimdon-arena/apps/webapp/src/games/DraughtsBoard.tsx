@@ -1,3 +1,4 @@
+import { boardVars, useSkin } from '../lib/skins';
 import { useMemo, useState } from 'react';
 import { draughtsMoves, squareName, type DraughtsMove, type DraughtsPosition } from '@bilimdon/shared';
 
@@ -8,6 +9,7 @@ import { draughtsMoves, squareName, type DraughtsMove, type DraughtsPosition } f
 export function DraughtsBoard({ pos, flipped, canMove, lastMove, onMove }: {
   pos: DraughtsPosition; flipped: boolean; canMove: boolean; lastMove?: DraughtsMove; onMove: (path: number[]) => void;
 }) {
+  const skin = useSkin('shashka');
   const moves = useMemo(() => (canMove ? draughtsMoves(pos) : []), [pos, canMove]);
   const [prefix, setPrefix] = useState<number[]>([]);
   const matching = moves.filter((m) => prefix.every((x, i) => m.path[i] === x));
@@ -31,7 +33,7 @@ export function DraughtsBoard({ pos, flipped, canMove, lastMove, onMove }: {
   const order = Array.from({ length: 64 }, (_, k) => (flipped ? 63 - k : k));
   return (
     <div className="chess-wrap">
-      <div className="chess draughts" role="grid" aria-label="Shashka taxtasi">
+      <div className="chess draughts" role="grid" aria-label="Shashka taxtasi" style={boardVars(skin)}>
         {order.map((i) => {
           const dark = (Math.floor(i / 8) + (i % 8)) % 2 === 1;
           const p = pos.board[i]!;

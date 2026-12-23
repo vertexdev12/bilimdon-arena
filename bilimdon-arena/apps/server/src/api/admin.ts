@@ -2,13 +2,15 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { WORD_GAMES, addCustomWords, builtInCount, deleteCustomWord, listCustomWords } from '../modules/wordbank';
-import { asc, count, desc, eq, gt, ilike, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, ilike, or, sql } from 'drizzle-orm';
 import { isAdmin } from '../config/env';
 import { db, schema } from '../db/client';
 import { requireAuth } from './auth';
 import { activeChannels, addChannel, removeChannel, setChannelActive } from '../modules/subscription';
+import { extendGroup, groupAccess, invalidateGroupAccess, setGroupFree } from '../modules/groupAccess';
+import { parseChannelRef } from '../bot/admin';
 import { getSetting, setSetting, TIMED_GAMES } from '../modules/settings';
-import { addPremiumDays, hasAppPremium } from '../modules/users';
+import { addPremiumDays, hasAppPremium, invalidateUser } from '../modules/users';
 import { changeCoins } from '../modules/coins';
 import { rooms } from '../realtime/rooms';
 import { tgApi } from '../modules/telegramApi';
@@ -31,6 +33,9 @@ const SETTINGS_SCHEMAS = {
     dailyCoinCap: z.number().int().min(0).max(100_000),
     referralRewardCoins: z.number().int().min(0).max(100_000),
     premiumMonthlyStars: z.number().int().min(1).max(10_000),
+  }).partial(),
+  groupAccess: z.object({
+    enabled: z.boolean(), monthlyStars: z.number().int().min(1).max(10_000), trialDays: z.number().int().min(0).max(90),
   }).partial(),
   timing: z.object({
     answerSec: z.object(Object.fromEntries(TIMED_GAMES.map((g) => [g, z.number().int().min(2).max(120)]))).partial(),
@@ -58,11 +63,12 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const [prem] = await db.select({ n: count() }).from(schema.users).where(gt(schema.users.premiumUntil, new Date()));
     const [banned] = await db.select({ n: count() }).from(schema.users).where(eq(schema.users.isBanned, true));
     const [g] = await db.select({ n: count() }).from(schema.groups).where(eq(schema.groups.isActive, true));
+    const [gp] = await db.select({ n: count() }).from(schema.groups).where(gt(schema.groups.paidUntil, new Date()));
     const [p] = await db.select({ n: count(), stars: sql<number>`coalesce(sum(${schema.payments.stars}),0)::int` }).from(schema.payments);
     const recent = await db.select().from(schema.payments).orderBy(desc(schema.payments.createdAt)).limit(10);
     return {
       users: u!.n, newToday: today!.n, active24h: active!.n, premium: prem!.n, banned: banned!.n,
-      groups: g!.n, payments: p!.n, stars: p!.stars, online: rooms.onlineCount(), recent,
+      groups: g!.n, paidGroups: gp!.n, payments: p!.n, stars: p!.stars, online: rooms.onlineCount(), recent,
     };
   });
 
@@ -119,6 +125,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const { banned } = z.object({ banned: z.boolean() }).parse(req.body);
     if (banned && (id === admin.id || isAdmin(id))) throw bad("Adminni bloklab bo'lmaydi");
     const [u] = await db.update(schema.users).set({ isBanned: banned }).where(eq(schema.users.id, id)).returning();
+    invalidateUser(id);
     if (!u) throw bad('Foydalanuvchi topilmadi', 404);
     return { user: userView(u) };
   });
@@ -146,7 +153,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   // ───────── Sozlamalar (obuna, iqtisod: Premium narxi, kunlik tanga limiti, referal mukofoti) ─────────
   app.get('/api/admin/settings', async (req) => {
     await requireAdmin(req);
-    return { subscription: await getSetting('subscription'), economy: await getSetting('economy'), timing: await getSetting('timing'), channels: await activeChannels() };
+    return { subscription: await getSetting('subscription'), economy: await getSetting('economy'), timing: await getSetting('timing'), groupAccess: await getSetting('groupAccess'), channels: await activeChannels() };
   });
   app.put('/api/admin/settings/:key', async (req) => {
     await requireAdmin(req);
@@ -156,7 +163,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       const cur = await getSetting('timing');
       return setSetting('timing', { ...b, answerSec: { ...cur.answerSec, ...(b.answerSec as Record<string, number> | undefined) } });
     }
-    if (key !== 'subscription' && key !== 'economy') throw bad("Noma'lum kalit", 404);
+    if (key !== 'subscription' && key !== 'economy' && key !== 'groupAccess') throw bad("Noma'lum kalit", 404);
     return setSetting(key, SETTINGS_SCHEMAS[key].parse(req.body));
   });
 
@@ -183,6 +190,24 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const b = z.object({ chatId: z.number().int(), title: z.string(), username: z.string().optional(), inviteLink: z.string().url().optional() }).parse(req.body);
     return addChannel(b);
   });
+  /** Oson yo'l: @username yoki t.me havolasi — server kanalni topadi va bot adminligini tekshiradi */
+  app.post('/api/admin/channels/by-ref', async (req) => {
+    await requireAdmin(req);
+    const { ref } = z.object({ ref: z.string().min(2).max(200) }).parse(req.body);
+    const id = parseChannelRef(ref);
+    if (id === null) throw bad("Havolani tushunmadim. Masalan: @kanal yoki https://t.me/kanal");
+    const chat = await tgApi.getChat(id).catch(() => null);
+    if (!chat) throw bad("Kanal topilmadi. Botni kanalga admin qilib, qayta urinib ko'ring.");
+    const me = await tgApi.getMe();
+    const m = await tgApi.getChatMember(chat.id, me.id).catch(() => null);
+    if (m?.status !== 'administrator') throw bad(`Avval botni kanalga admin qiling (@${me.username}).`);
+    const username = 'username' in chat ? chat.username : undefined;
+    let inviteLink = 'invite_link' in chat ? chat.invite_link : undefined;
+    if (!username && !inviteLink) inviteLink = await tgApi.exportChatInviteLink(chat.id).catch(() => undefined);
+    try {
+      return await addChannel({ chatId: chat.id, title: 'title' in chat ? chat.title ?? 'Kanal' : 'Kanal', username, inviteLink });
+    } catch (e) { throw bad((e as Error).message); }
+  });
   app.patch('/api/admin/channels/:id', async (req) => {
     await requireAdmin(req);
     await setChannelActive(idParam(req), z.object({ isActive: z.boolean() }).parse(req.body).isActive);
@@ -192,6 +217,31 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     await requireAdmin(req);
     await removeChannel(idParam(req));
     return { ok: true };
+  });
+
+  // ───────── Guruhlar: obuna holati, bepul kirish, muddat qo'shish ─────────
+  app.get('/api/admin/groups', async (req) => {
+    await requireAdmin(req);
+    const q = z.object({ q: z.string().max(64).optional(), filter: z.enum(['all', 'paid', 'free', 'expired']).default('all') }).parse(req.query);
+    const conds = [eq(schema.groups.isActive, true)];
+    if (q.q) conds.push(ilike(schema.groups.title, `%${q.q}%`));
+    if (q.filter === 'paid') conds.push(gt(schema.groups.paidUntil, new Date()));
+    if (q.filter === 'free') conds.push(eq(schema.groups.isFree, true));
+    const rows = await db.select().from(schema.groups).where(and(...conds)).orderBy(desc(schema.groups.createdAt)).limit(100);
+    const out = await Promise.all(rows.map(async (g) => {
+      const a = await groupAccess(g.id);
+      return { id: g.id, title: g.title, username: g.username, isFree: g.isFree, paidUntil: g.paidUntil, createdAt: g.createdAt, access: a.kind, until: a.until };
+    }));
+    return { groups: q.filter === 'expired' ? out.filter((g) => g.access === 'expired') : out, settings: await getSetting('groupAccess') };
+  });
+  app.post('/api/admin/groups/:id', async (req) => {
+    await requireAdmin(req);
+    const id = idParam(req);
+    const b = z.object({ isFree: z.boolean().optional(), addDays: z.number().int().min(-365).max(365).optional() }).parse(req.body);
+    if (b.isFree !== undefined) await setGroupFree(id, b.isFree);
+    if (b.addDays) await extendGroup(id, b.addDays);
+    invalidateGroupAccess(id);
+    return { ok: true, access: await groupAccess(id) };
   });
 
   // ───────── Turnirlar ─────────

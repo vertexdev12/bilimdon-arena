@@ -5,16 +5,19 @@ import { api } from '../lib/api';
 import { PHASE, prizeText, type Prize, type Tournament } from './Tournaments';
 import { haptic } from '../lib/telegram';
 
-interface Stats { users: number; newToday: number; active24h: number; premium: number; banned: number; groups: number; payments: number; stars: number; online: number }
+interface Stats { users: number; newToday: number; active24h: number; premium: number; banned: number; groups: number; paidGroups?: number; payments: number; stars: number; online: number }
 interface AdminUser { id: number; firstName: string; username: string | null; coins: number; level: number; isPremium: boolean; premiumUntil: string | null; isBanned: boolean; isAdmin: boolean; lastSeenAt: string | null }
 interface Item { id: string; category: string; title: string; priceCoins: number | null; priceStars: number | null; isActive: boolean }
 interface Economy { dailyCoinCap: number; referralRewardCoins: number; premiumMonthlyStars: number }
 interface Timing { answerSec: Record<string, number>; pauseSec: number; voteSec: number; soztopSec: number; zanjirTurnSec: number; zanjirJoinSec: number }
 interface Sub { enabled: boolean; checkInGroups: boolean; exemptTelegramPremium: boolean; exemptAppPremium: boolean }
+interface GroupAccessCfg { enabled: boolean; monthlyStars: number; trialDays: number }
+interface Channel { id: number; title: string; username: string | null; chatId: number }
+interface AdminGroup { id: number; title: string; username: string | null; isFree: boolean; paidUntil: string | null; access: 'off' | 'free' | 'paid' | 'trial' | 'expired'; until: string | null }
 
 const CATEGORY: Record<string, string> = { frame: 'Ramka', badge: 'Nishon', skin: "O'yin dizayni", boost: 'Kuchaytirgich', coins: 'Tanga paketi', premium: 'Premium' };
 
-const TABS = [['stats', 'Statistika'], ['users', 'Foydalanuvchilar'], ['tournaments', 'Turnirlar'], ['words', "So'zlar"], ['prices', 'Narxlar'], ['settings', 'Sozlamalar']] as const;
+const TABS = [['stats', 'Statistika'], ['users', 'Foydalanuvchilar'], ['tournaments', 'Turnirlar'], ['words', "So'zlar"], ['groups', 'Guruhlar'], ['prices', 'Narxlar'], ['settings', 'Sozlamalar']] as const;
 type TabId = typeof TABS[number][0];
 
 export function Admin() {
@@ -32,6 +35,7 @@ export function Admin() {
       {tab === 'users' && <UsersTab say={say} fail={fail} />}
       {tab === 'tournaments' && <TournamentsTab say={say} fail={fail} />}
       {tab === 'words' && <WordsTab say={say} fail={fail} />}
+      {tab === 'groups' && <GroupsTab say={say} fail={fail} />}
       {tab === 'prices' && <PricesTab say={say} fail={fail} />}
       {tab === 'settings' && <SettingsTab say={say} fail={fail} />}
     </div>
@@ -44,7 +48,7 @@ function StatsTab() {
   if (!s) return <div className="loader" aria-label="Yuklanmoqda" />;
   const cells: [string, number][] = [
     ['Foydalanuvchilar', s.users], ['Bugun yangi', s.newToday], ['24 soatda faol', s.active24h],
-    ['Premium', s.premium], ['Bloklangan', s.banned], ['Faol guruhlar', s.groups],
+    ['Premium', s.premium], ['Bloklangan', s.banned], ['Faol guruhlar', s.groups], ["Pullik guruhlar", s.paidGroups ?? 0],
     ["To'lovlar", s.payments], ['Stars jami', s.stars], ['Hozir onlayn', s.online],
   ];
   return <><h3>Umumiy holat</h3><div className="admin-stats">{cells.map(([l, v]) => <div key={l}><b>{v}</b><span>{l}</span></div>)}</div></>;
@@ -170,13 +174,22 @@ function SettingsTab({ say, fail }: Notify) {
   const [eco, setEco] = useState<Economy | null>(null);
   const [sub, setSub] = useState<Sub | null>(null);
   const [tm, setTm] = useState<Timing | null>(null);
-  useEffect(() => {
-    api<{ economy: Economy; subscription: Sub; timing: Timing }>('/api/admin/settings').then((r) => { setEco(r.economy); setSub(r.subscription); setTm(r.timing); }).catch(fail);
+  const [ga, setGa] = useState<GroupAccessCfg | null>(null);
+  const [chs, setChs] = useState<Channel[]>([]);
+  const [ref, setRef] = useState('');
+  const loadAll = useCallback(() => {
+    api<{ economy: Economy; subscription: Sub; timing: Timing; groupAccess: GroupAccessCfg; channels: Channel[] }>('/api/admin/settings')
+      .then((r) => { setEco(r.economy); setSub(r.subscription); setTm(r.timing); setGa(r.groupAccess); setChs(r.channels); }).catch(fail);
   }, [fail]);
-  if (!eco || !sub || !tm) return <div className="loader" aria-label="Yuklanmoqda" />;
+  useEffect(() => { loadAll(); }, [loadAll]);
+  if (!eco || !sub || !tm || !ga) return <div className="loader" aria-label="Yuklanmoqda" />;
   const saveTiming = () => api<Timing>('/api/admin/settings/timing', { method: 'PUT', body: tm }).then((r) => { setTm(r); say("O'yin vaqtlari saqlandi. Keyingi o'yindan kuchga kiradi."); }).catch(fail);
   const sec = (v: string) => Math.max(1, Math.round(Number(v) || 0));
   const saveEco = () => api<Economy>('/api/admin/settings/economy', { method: 'PUT', body: eco }).then((r) => { setEco(r); say('Iqtisod sozlamalari saqlandi'); }).catch(fail);
+  const saveGa = (patch: Partial<GroupAccessCfg>) => api<GroupAccessCfg>('/api/admin/settings/groupAccess', { method: 'PUT', body: { ...ga, ...patch } })
+    .then((r) => { setGa(r); say('Guruh obunasi saqlandi'); }).catch(fail);
+  const addCh = () => api('/api/admin/channels/by-ref', { method: 'POST', body: { ref } }).then(() => { setRef(''); say("Kanal qo'shildi"); loadAll(); }).catch(fail);
+  const rmCh = (id: number) => api(`/api/admin/channels/${id}`, { method: 'DELETE' }).then(() => { say("Kanal o'chirildi"); loadAll(); }).catch(fail);
   const toggle = (k: keyof Sub) => api<Sub>('/api/admin/settings/subscription', { method: 'PUT', body: { [k]: !sub[k] } }).then((r) => { setSub(r); say('Saqlandi'); }).catch(fail);
   const field = (k: keyof Economy, label: string) => (
     <label className="field">{label}<input type="number" min={0} value={eco[k]} onChange={(e) => setEco({ ...eco, [k]: Math.max(0, Math.round(Number(e.target.value))) })} /></label>
@@ -220,7 +233,32 @@ function SettingsTab({ say, fail }: Notify) {
           <li key={k} className="row"><span className="grow">{l}</span><input type="checkbox" checked={sub[k]} onChange={() => toggle(k)} aria-label={l} /></li>
         ))}
       </ul>
-      <p className="fine">Kanallar bot orqali qo'shiladi: botga shaxsiy chatda /admin deb yozing.</p>
+      <h3>Majburiy kanallar <small className="muted">{chs.length}/2</small></h3>
+      {chs.length > 0 && (
+        <ul className="list">
+          {chs.map((c) => <li key={c.id} className="row"><span className="grow">{c.title}{c.username && <small className="muted"> @{c.username.replace(/^@/, '')}</small>}</span><button className="btn small ghost" onClick={() => rmCh(c.id)}>O'chirish</button></li>)}
+        </ul>
+      )}
+      {chs.length < 2 && (
+        <>
+          <p className="fine">1) Botni kanalga <b>admin</b> qiling. 2) Kanal havolasini yozing va «Qo'shish» ni bosing. Yopiq kanal bo'lsa — botga shaxsiy chatda /admin yozib, kanaldan postni forward qiling.</p>
+          <div className="inline">
+            <input className="search" placeholder="@kanal yoki https://t.me/kanal" value={ref} onChange={(e) => setRef(e.target.value)} />
+            <button className="btn primary" disabled={!ref.trim()} onClick={addCh}>Qo'shish</button>
+          </div>
+        </>
+      )}
+
+      <h3>Guruh obunasi (pullik)</h3>
+      <p className="fine">Yoqilsa, guruhda o'yin boshlash uchun oylik Stars to'lovi kerak bo'ladi. Istalgan a'zo to'laydi, obuna har oy avtomatik yangilanadi. Yangi guruhlarga sinov muddati beriladi. Hamkor guruhlarni «Guruhlar» bo'limida bepul qiling (yoki guruhda /tekin yozing).</p>
+      <ul className="list">
+        <li className="row"><span className="grow">Guruh obunasi yoqilgan</span><input type="checkbox" checked={ga.enabled} onChange={() => saveGa({ enabled: !ga.enabled })} aria-label="Guruh obunasi" /></li>
+      </ul>
+      <div className="form-grid">
+        <label className="field">Oylik narx (Stars)<input type="number" min={1} value={ga.monthlyStars} onChange={(e) => setGa({ ...ga, monthlyStars: Math.max(1, Math.round(Number(e.target.value) || 1)) })} /></label>
+        <label className="field">Bepul sinov (kun)<input type="number" min={0} max={90} value={ga.trialDays} onChange={(e) => setGa({ ...ga, trialDays: Math.max(0, Math.round(Number(e.target.value) || 0)) })} /></label>
+      </div>
+      <button className="btn primary" onClick={() => saveGa({})}>Saqlash</button>
     </>
   );
 }
@@ -346,6 +384,44 @@ function WordsTab({ say, fail }: Notify) {
           {data.words.map((w) => <li key={w.id} className="row"><span className="grow">{w.word}</span><button className="btn small ghost" onClick={() => del(w.id)}>O'chirish</button></li>)}
         </ul>
       ) : <p className="empty">Hali qo'shilmagan. Ichki ro'yxat ishlayapti.</p>}
+    </>
+  );
+}
+
+/** Guruhlar: obuna holati, bepul (hamkor) qilish, muddat qo'shish */
+function GroupsTab({ say, fail }: Notify) {
+  const [q, setQ] = useState('');
+  const [filter, setFilter] = useState<'all' | 'paid' | 'free' | 'expired'>('all');
+  const [data, setData] = useState<{ groups: AdminGroup[]; settings: GroupAccessCfg } | null>(null);
+  const load = useCallback(() => {
+    api<{ groups: AdminGroup[]; settings: GroupAccessCfg }>(`/api/admin/groups?filter=${filter}${q ? `&q=${encodeURIComponent(q)}` : ''}`).then(setData).catch(fail);
+  }, [q, filter, fail]);
+  useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
+  const act = (g: AdminGroup, body: { isFree?: boolean; addDays?: number }, msg: string) =>
+    api(`/api/admin/groups/${g.id}`, { method: 'POST', body }).then(() => { say(msg); load(); }).catch(fail);
+  const LABEL: Record<AdminGroup['access'], string> = { off: 'Bepul (obuna o\'chiq)', free: '🤝 Hamkor — bepul', paid: '✅ To\'langan', trial: '🎁 Sinov', expired: '🔒 Tugagan' };
+  const date = (d: string | null) => (d ? new Date(d).toLocaleDateString('uz') : '');
+  return (
+    <>
+      {data && !data.settings.enabled && <p className="fine">Guruh obunasi hozir o'chiq — barcha guruhlar bepul. Yoqish: Sozlamalar → Guruh obunasi.</p>}
+      <input className="search" placeholder="Guruh nomi bo'yicha qidirish" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="chips" style={{ marginTop: 10 }}>
+        {([['all', 'Barchasi'], ['paid', "To'langan"], ['free', 'Bepul'], ['expired', 'Tugagan']] as const).map(([id, l]) => (
+          <button key={id} className={filter === id ? 'chip on' : 'chip'} onClick={() => setFilter(id)}>{l}</button>
+        ))}
+      </div>
+      {!data ? <div className="loader" aria-label="Yuklanmoqda" /> : !data.groups.length ? <p className="empty">Guruh topilmadi.</p> : (
+        <ul className="list">
+          {data.groups.map((g) => (
+            <li key={g.id} className="row" style={{ flexWrap: 'wrap' }}>
+              <span className="grow">{g.title}{g.username && <small className="muted"> @{g.username}</small>}
+                <div className="muted">{LABEL[g.access]}{g.until && g.access !== 'free' ? ` · ${date(g.until)} gacha` : ''}</div></span>
+              <button className="btn small ghost" onClick={() => act(g, { isFree: !g.isFree }, g.isFree ? 'Bepul kirish olib qo\'yildi' : 'Guruh bepul qilindi')}>{g.isFree ? 'Bepulni olish' : 'Bepul qilish'}</button>
+              <button className="btn small" onClick={() => act(g, { addDays: 30 }, '+30 kun qo\'shildi')}>+30 kun</button>
+            </li>
+          ))}
+        </ul>
+      )}
     </>
   );
 }

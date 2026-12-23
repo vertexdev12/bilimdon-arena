@@ -36,15 +36,15 @@ export const wsUrl = () => {
 export interface Me {
   user: {
     id: number; firstName: string; username: string | null; photoUrl: string | null; coins: number; xp: number; level: number;
-    streakDays: number; ratingChess: number; ratingXo: number; frame: string | null; isPremium: boolean; favoriteGames: string[]; isAdmin?: boolean;
+    streakDays: number; ratingChess: number; ratingXo: number; frame: string | null; badge?: string | null; skins?: Record<string, string>; isPremium: boolean; favoriteGames: string[]; isAdmin?: boolean;
   };
   subscription: { ok: boolean; missing: { chatId: number; title: string; url: string | null }[] };
   startParam: { kind: string; sessionId?: string };
   referralLink: string;
   onlineNow: number;
 }
-export interface LbRow { rank: number; id: number; name: string; score: number; frame?: string | null }
-export interface DailyWord { day: string; maxTries: number; solved: boolean; rows: { guess: string; marks: ('correct' | 'present' | 'absent')[] }[]; answer: string | null }
+export interface LbRow { rank: number; id: number; name: string; score: number; frame?: string | null; badge?: string | null }
+export interface DailyWord { day: string; maxTries: number; solved: boolean; hints?: { pos: number; letter: string }[]; hintsLeft?: number; hintItems?: number; rows: { guess: string; marks: ('correct' | 'present' | 'absent')[] }[]; answer: string | null }
 export interface Quest { id: string; title: string; progress: number; goal: number; reward: number }
-export interface ShopItem { id: string; category: string; gameSlug: string | null; title: string; priceCoins: number | null; priceStars: number | null; allowedInTournaments: boolean }
+export interface ShopItem { id: string; category: string; gameSlug: string | null; title: string; description?: string | null; priceCoins: number | null; priceStars: number | null; allowedInTournaments: boolean }
 export interface StarsProduct { sku: string; title: string; description: string; stars: number; recurring?: boolean; giftable?: boolean }

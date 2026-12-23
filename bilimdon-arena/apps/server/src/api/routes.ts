@@ -12,8 +12,9 @@ import { checkSubscription } from '../modules/subscription';
 import { hasAppPremium } from '../modules/users';
 import { createSession, getSession, liveSessions } from '../modules/sessions';
 import { top, weekKey, myGroups, globalRank } from '../modules/leaderboard';
-import { getDaily, guessDaily } from '../modules/daily';
-import { changeCoins } from '../modules/coins';
+import { getDaily, guessDaily, useDailyHint } from '../modules/daily';
+import { changeCoins, InsufficientCoinsError } from '../modules/coins';
+import { buyItem, equipItem, ShopError } from '../modules/shop';
 import { referralStats } from '../modules/referral';
 import { createStarsInvoiceLink, createTournamentInvoiceLink, getStarsProducts } from '../modules/payments';
 import { getTournament, joinFree, listForUser, publicView, standings } from '../modules/tournaments';
@@ -21,6 +22,13 @@ import { tgApi } from '../modules/telegramApi';
 import { rooms } from '../realtime/rooms';
 
 const bad = (msg: string, statusCode = 400) => Object.assign(new Error(msg), { statusCode });
+/** Do'kon xatolarini 400 qilib qaytarish */
+async function shopCall<T>(fn: () => Promise<T>): Promise<T> {
+  try { return await fn(); } catch (e) {
+    if (e instanceof ShopError || e instanceof InsufficientCoinsError) throw bad(e.message);
+    throw e;
+  }
+}
 
 export async function registerRoutes(app: FastifyInstance) {
   app.get('/health', async () => ({ ok: true, time: new Date().toISOString() }));
@@ -35,6 +43,7 @@ export async function registerRoutes(app: FastifyInstance) {
         id: user.id, firstName: user.firstName, username: user.username, photoUrl: user.photoUrl,
         coins: user.coins, xp: user.xp, level: user.level, streakDays: user.streakDays,
         ratingChess: user.ratingChess, ratingXo: user.ratingXo, frame: user.equippedFrame,
+        badge: user.equippedBadge, skins: user.skins,
         isPremium: hasAppPremium(user), premiumUntil: user.premiumUntil, favoriteGames: user.favoriteGames,
         isAdmin: isAdmin(user.id),
       },
@@ -113,6 +122,10 @@ export async function registerRoutes(app: FastifyInstance) {
 
   // ───────── Kunlik so'z / vazifalar ─────────
   app.get('/api/daily/word', async (req) => getDaily((await requireAuth(req)).user.id));
+  app.post('/api/daily/word/hint', async (req) => {
+    const { user } = await requireAuth(req);
+    return shopCall(() => useDailyHint(user.id));
+  });
   app.post('/api/daily/word/guess', async (req) => {
     const { user } = await requireAuth(req);
     const { guess } = z.object({ guess: z.string().min(1).max(20) }).parse(req.body);
@@ -140,24 +153,13 @@ export async function registerRoutes(app: FastifyInstance) {
   });
   app.post('/api/shop/buy', async (req) => {
     const { user } = await requireAuth(req);
-    const { itemId } = z.object({ itemId: z.string() }).parse(req.body);
-    const item = await db.query.shopItems.findFirst({ where: and(eq(schema.shopItems.id, itemId), eq(schema.shopItems.isActive, true)) });
-    if (!item?.priceCoins) throw bad('Bu mahsulot tangaga sotilmaydi');
-    const isConsumable = item.category === 'boost';
-    if (!isConsumable && (await db.query.userItems.findFirst({ where: and(eq(schema.userItems.userId, user.id), eq(schema.userItems.itemId, itemId)) }))) throw bad('Sizda allaqachon bor');
-    const { balance } = await changeCoins({ userId: user.id, amount: -item.priceCoins, reason: 'purchase', refType: 'shop_item', refId: itemId });
-    await db.insert(schema.userItems).values({ userId: user.id, itemId })
-      .onConflictDoUpdate({ target: [schema.userItems.userId, schema.userItems.itemId], set: { quantity: sql`${schema.userItems.quantity} + 1` } });
-    return { coins: balance };
+    const { itemId } = z.object({ itemId: z.string().max(64) }).parse(req.body);
+    return shopCall(() => buyItem(user.id, itemId));
   });
   app.post('/api/shop/equip', async (req) => {
     const { user } = await requireAuth(req);
-    const { itemId } = z.object({ itemId: z.string() }).parse(req.body);
-    const own = await db.query.userItems.findFirst({ where: and(eq(schema.userItems.userId, user.id), eq(schema.userItems.itemId, itemId)) });
-    if (!own) throw bad('Bu buyum sizda yo\'q');
-    if (itemId.startsWith('frame_')) await db.update(schema.users).set({ equippedFrame: itemId }).where(eq(schema.users.id, user.id));
-    await db.update(schema.userItems).set({ equipped: true }).where(and(eq(schema.userItems.userId, user.id), eq(schema.userItems.itemId, itemId)));
-    return { ok: true };
+    const { itemId, on } = z.object({ itemId: z.string().max(64), on: z.boolean().default(true) }).parse(req.body);
+    return shopCall(() => equipItem(user.id, itemId, on));
   });
 
   // ───────── Telegram Stars ─────────

@@ -1,4 +1,5 @@
 import { and, desc, eq, sql, inArray } from 'drizzle-orm';
+import { badgeEmoji } from '@bilimdon/shared';
 import { db, schema } from '../db/client';
 
 /** ISO hafta kaliti: 2026-W51 (Toshkent vaqti bilan) */
@@ -61,11 +62,11 @@ export async function submitBest(userId: number, gameSlug: string, score: number
 
 /** Guruhning barcha vaqtdagi reytingi: shu guruhda o'ynalgan o'yinlardan to'plangan ballar */
 export async function groupAllTime(groupId: number, limit = 10) {
-  const rows = await db.select({ id: schema.groupMembers.userId, score: schema.groupMembers.pointsTotal, games: schema.groupMembers.gamesPlayed, name: schema.users.firstName })
+  const rows = await db.select({ id: schema.groupMembers.userId, score: schema.groupMembers.pointsTotal, games: schema.groupMembers.gamesPlayed, name: schema.users.firstName, badge: schema.users.equippedBadge })
     .from(schema.groupMembers).innerJoin(schema.users, eq(schema.users.id, schema.groupMembers.userId))
     .where(eq(schema.groupMembers.groupId, groupId))
     .orderBy(desc(schema.groupMembers.pointsTotal)).limit(Math.min(limit, 100));
-  return rows.map((r, i) => ({ rank: i + 1, ...r }));
+  return rows.map((r, i) => ({ rank: i + 1, ...r, badge: badgeEmoji(r.badge) }));
 }
 
 /** Mini App: foydalanuvchi o'ynagan guruhlar, har biridagi top-5 va o'z o'rni (barcha vaqt) */
@@ -110,10 +111,10 @@ export async function top(opts: { scope: Scope; period?: string; gameSlug?: stri
   if (opts.scope === 'group_league') {
     const gs = await db.select({ id: schema.groups.id, title: schema.groups.title }).from(schema.groups).where(inArray(schema.groups.id, ids));
     const m = new Map(gs.map((g) => [g.id, g.title]));
-    return rows.map((r, i) => ({ rank: i + 1, id: r.subjectId, name: m.get(r.subjectId) ?? 'Guruh', score: r.score }));
+    return rows.map((r, i) => ({ rank: i + 1, id: r.subjectId, name: m.get(r.subjectId) ?? 'Guruh', frame: null, badge: null as string | null, score: r.score }));
   }
-  const us = await db.select({ id: schema.users.id, firstName: schema.users.firstName, username: schema.users.username, frame: schema.users.equippedFrame })
+  const us = await db.select({ id: schema.users.id, firstName: schema.users.firstName, username: schema.users.username, frame: schema.users.equippedFrame, badge: schema.users.equippedBadge })
     .from(schema.users).where(inArray(schema.users.id, ids));
   const m = new Map(us.map((u) => [u.id, u]));
-  return rows.map((r, i) => ({ rank: i + 1, id: r.subjectId, name: m.get(r.subjectId)?.firstName ?? 'O\'yinchi', frame: m.get(r.subjectId)?.frame ?? null, score: r.score }));
+  return rows.map((r, i) => ({ rank: i + 1, id: r.subjectId, name: m.get(r.subjectId)?.firstName ?? 'O\'yinchi', frame: m.get(r.subjectId)?.frame ?? null, badge: badgeEmoji(m.get(r.subjectId)?.badge) || null, score: r.score }));
 }

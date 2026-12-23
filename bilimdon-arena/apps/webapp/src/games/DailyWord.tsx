@@ -28,6 +28,11 @@ export function DailyWord() {
     try { const r = await api<DW>('/api/daily/word/guess', { method: 'POST', body: { guess: cur.join('') } }); setD(r); setCur([]); setErr(''); r.solved ? haptic.success() : haptic.tap(); }
     catch (e) { haptic.error(); setErr((e as Error).message); }
   };
+  const hint = async () => {
+    try { const r = await api<DW>('/api/daily/word/hint', { method: 'POST' }); setD(r); haptic.success(); setErr(''); }
+    catch (e) { haptic.error(); setErr((e as Error).message); }
+  };
+  const hints = d.hints ?? [];
   const press = (k: string) => { if (done) return; haptic.select(); setErr(''); setCur((c) => (c.length < 5 ? [...c, k] : c)); };
 
   const grid = Array.from({ length: d.maxTries }, (_, i) => {
@@ -40,6 +45,17 @@ export function DailyWord() {
   return (
     <div className="wordle">
       <p className="lede">O'zbek alifbosida o', g', sh, ch bitta harf hisoblanadi.</p>
+      {!done && (
+        <div className="hint-bar">
+          <span className="hint-slots" aria-label="Ochilgan harflar">
+            {Array.from({ length: 5 }, (_, i) => <span key={i} className={hints.some((h) => h.pos === i) ? 'on' : ''}>{(hints.find((h) => h.pos === i)?.letter ?? '·').toUpperCase()}</span>)}
+          </span>
+          <button className="btn small ghost" disabled={!d.hintsLeft || !d.hintItems} onClick={hint}
+            title="Har ochilgan harf uchun 10 ball kam beriladi">
+            💡 Harf ochish {d.hintItems ? `(${d.hintItems})` : "— do'konda"}
+          </button>
+        </div>
+      )}
       <div className="wgrid" role="grid" aria-label="Taxminlar">
         {grid.map((row, i) => <div className="wrow" role="row" key={i}>{row.map((c, j) => <span role="gridcell" key={j} className={`wcell ${c.m ?? (c.l ? 'filled' : '')}`}>{c.l.toUpperCase()}</span>)}</div>)}
       </div>

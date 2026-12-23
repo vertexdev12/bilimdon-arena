@@ -29,6 +29,8 @@ interface Game {
   skips: number;
   used: Set<string>;
   scores: Map<number, { name: string; points: number }>;
+  /** boshlovchi joriy so'zni birinchi marta ko'rgan vaqt (0 — hali ko'rmagan) */
+  seenAt: number;
   timer: ReturnType<typeof setTimeout> | null;
   ref: SentRef | null;
   startedAt: number;
@@ -37,6 +39,8 @@ interface Game {
 
 export const mention = (u: UserRef) => `<a href="tg://user?id=${u.id}">${esc(u.first_name)}</a>`;
 const MAX_SKIPS = 3;
+/** boshlovchi so'zni ko'rgandan keyin eng kamida shuncha vaqt o'tishi kerak (ball uchun) */
+export const MIN_GUESS_MS = 4000;
 
 export class SozTop {
   private games = new Map<number, Game>();
@@ -45,7 +49,7 @@ export class SozTop {
   isOpen = (chatId: number) => this.games.has(chatId);
 
   async start(chatId: number, starter: UserRef) {
-    const g: Game = { token: '', phase: 'round', leader: starter, word: '', topic: '', skips: 0, used: new Set(), scores: new Map(), timer: null, ref: null, startedAt: Date.now(), idleClaims: 0 };
+    const g: Game = { seenAt: 0, token: '', phase: 'round', leader: starter, word: '', topic: '', skips: 0, used: new Set(), scores: new Map(), timer: null, ref: null, startedAt: Date.now(), idleClaims: 0 };
     this.games.set(chatId, g);
     await this.o.transport.send(chatId, {
       html: `🎤 <b>So'z top</b> boshlandi!\n\n• Boshlovchi bot bergan so'zni <b>aytmasdan</b> tushuntiradi\n• Qolganlar javobni chatga yozadi\n• Topgan: +2 ball va keyingi boshlovchi, tushuntirgan: +1\n\nTo'xtatish: /stop`,
@@ -59,6 +63,7 @@ export class SozTop {
     let w = pool[Math.floor(rnd() * pool.length)]!;
     for (let i = 0; i < 20 && g.used.has(w.word); i++) w = pool[Math.floor(rnd() * pool.length)]!;
     g.used.add(w.word);
+    g.seenAt = 0;
     g.word = w.word;
     g.topic = w.topic;
   }
@@ -101,6 +106,7 @@ export class SozTop {
       g.skips++;
       await this.pick(g);
     }
+    if (!g.seenAt) g.seenAt = Date.now();
     return { text: `🤫 So'z: ${g.word.toUpperCase()}\nMavzu: ${g.topic}\n\nUni aytmasdan tushuntiring!`, alert: true };
   }
 
@@ -123,10 +129,15 @@ export class SozTop {
     if (g.timer) clearTimeout(g.timer);
     const leader = g.leader;
     g.phase = 'claim'; // parallel to'g'ri javoblar ikkinchi marta hisoblanmasin
-    this.add(g, user, 2);
-    this.add(g, leader, 1);
+    // Kelishib o'ynashga qarshi: boshlovchi so'zni ko'rmasdan yoki ko'rganidan keyin 4 soniya ichida topilsa — ball yo'q
+    const honest = g.seenAt > 0 && Date.now() - g.seenAt >= MIN_GUESS_MS;
+    if (honest) {
+      this.add(g, user, 2);
+      this.add(g, leader, 1);
+    }
     if (g.ref) await this.o.transport.edit(chatId, g.ref, { html: `🎤 Boshlovchi: ${mention(leader)} — so'z topildi ✅` }).catch(() => {});
-    await this.o.transport.send(chatId, { html: `🎉 ${mention(user)} topdi! So'z: <b>${esc(g.word)}</b>\n+2 ball ${mention(user)}ga, +1 ball ${mention(leader)}ga.\n\nEndi ${mention(user)} tushuntiradi 👇` }).catch(() => {});
+    const pts = honest ? `+2 ball ${mention(user)}ga, +1 ball ${mention(leader)}ga.` : '⚡ Juda tez topildi — bu safar ball berilmadi.';
+    await this.o.transport.send(chatId, { html: `🎉 ${mention(user)} topdi! So'z: <b>${esc(g.word)}</b>\n${pts}\n\nEndi ${mention(user)} tushuntiradi 👇` }).catch(() => {});
     g.idleClaims = 0;
     await this.newRound(chatId, g, user);
     return true;

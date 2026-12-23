@@ -9,3 +9,5 @@ export * from './scoring';
 export * from './referral';
 export * from './startParam';
 export * from './text';
+export * from './shop';
+export * from './support';

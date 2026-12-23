@@ -10,8 +10,9 @@ import type { Api } from 'grammy';
 import type { SuccessfulPayment } from 'grammy/types';
 import { db, schema } from '../db/client';
 import { changeCoins } from './coins';
-import { addPremiumDays } from './users';
+import { addPremiumDays, getUser } from './users';
 import { getSetting } from './settings';
+import { GROUP_SKU, extendGroup } from './groupAccess';
 import { TOURNAMENT_SKU, fulfillTournamentPurchase, tournamentProduct, tournamentSku, validateTournamentPurchase } from './tournaments';
 
 export interface StarsProduct {
@@ -50,6 +51,7 @@ export async function createStarsInvoiceLink(api: Api, buyerId: number, sku: str
   const product = (await getStarsProducts()).find((p) => p.sku === sku);
   if (!product) throw new Error('Mahsulot topilmadi');
   if (giftToId && !product.giftable) throw new Error('Bu mahsulotni sovg\'a qilib bo\'lmaydi');
+  if (giftToId && (giftToId === buyerId || !(await getUser(giftToId)))) throw new Error("Sovg'a oluvchi topilmadi — u avval botga /start yozishi kerak");
   return api.createInvoiceLink(
     product.title, product.description, makePayload(sku, buyerId, giftToId), '', 'XTR',
     [{ label: product.title, amount: product.stars }],
@@ -75,9 +77,15 @@ export async function sendStarsInvoice(api: Api, chatId: number, buyerId: number
 /** pre_checkout_query: narx o'zgarmaganini va mahsulot mavjudligini tekshiradi. */
 export async function validatePreCheckout(payload: string, totalAmount: number, currency: string, fromId: number): Promise<string | null> {
   if (currency !== 'XTR') return 'Faqat Telegram Stars qabul qilinadi';
-  const { sku, buyerId } = parsePayload(payload);
+  const { sku, buyerId, giftToId } = parsePayload(payload);
   if (buyerId !== fromId) return 'To\'lovchi mos emas';
+  if (giftToId && sku !== GROUP_SKU && !(await getUser(giftToId))) return "Sovg'a oluvchi topilmadi";
   if (TOURNAMENT_SKU.test(sku)) return validateTournamentPurchase(sku, fromId, totalAmount);
+  if (sku === GROUP_SKU) {
+    if (!giftToId || !(await db.query.groups.findFirst({ where: eq(schema.groups.id, giftToId) }))) return 'Guruh topilmadi';
+    const { monthlyStars } = await getSetting('groupAccess');
+    return monthlyStars === totalAmount ? null : "Narx o'zgargan, qaytadan urinib ko'ring";
+  }
   const product = (await getStarsProducts()).find((p) => p.sku === sku);
   if (!product) return 'Mahsulot endi mavjud emas';
   if (product.stars !== totalAmount) return 'Narx o\'zgargan, qaytadan urinib ko\'ring';
@@ -94,6 +102,16 @@ export async function fulfillPayment(fromId: number, sp: SuccessfulPayment) {
     if (!inserted.length) return { duplicate: true, product: undefined };
     const t = await fulfillTournamentPurchase(sku, buyerId, sp.telegram_payment_charge_id);
     return { duplicate: false, product: t ? { sku, title: t.title, description: t.description, stars: t.stars } : undefined, target: buyerId, tournamentId: t?.t.id };
+  }
+  if (sku === GROUP_SKU && giftToId) {
+    // guruh obunasi (oylik yangilanishlar ham shu yerga keladi — har biri +30 kun)
+    const inserted = await db.insert(schema.payments).values({
+      userId: fromId, telegramChargeId: sp.telegram_payment_charge_id, payload: sp.invoice_payload, product: sku, stars: sp.total_amount,
+      isRecurring: !!sp.is_recurring, subscriptionExpiresAt: sp.subscription_expiration_date ? new Date(sp.subscription_expiration_date * 1000) : null,
+    }).onConflictDoNothing().returning();
+    if (!inserted.length) return { duplicate: true, product: undefined };
+    const g = await extendGroup(giftToId, 30);
+    return { duplicate: false, product: { sku, title: `Guruh obunasi: ${g?.title ?? ''}`, description: '', stars: sp.total_amount }, target: buyerId, groupId: giftToId, paidUntil: g?.paidUntil ?? null };
   }
   const product = (await getStarsProducts()).find((p) => p.sku === sku);
   const inserted = await db.insert(schema.payments).values({

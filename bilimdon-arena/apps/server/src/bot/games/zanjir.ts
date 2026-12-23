@@ -22,6 +22,7 @@ export interface ZanjirOptions {
 interface Player extends UserRef { words: number }
 interface Game {
   phase: 'join' | 'play';
+  joinEditQueued?: boolean;
   token: string;
   starterId: number;
   players: Player[];
@@ -76,7 +77,15 @@ export class Zanjir {
       if (g.players.some((p) => p.id === user.id)) return { text: "Siz allaqachon qo'shilgansiz ✅" };
       if (g.players.length >= MAX_PLAYERS) return { text: `Ko'pi bilan ${MAX_PLAYERS} kishi` };
       g.players.push({ ...user, words: 0 });
-      if (g.joinRef) await this.o.transport.edit(chatId, g.joinRef, { html: this.joinText(g, "➕ Qo'shilish uchun tugmani bosing. Kamida 2 kishi kerak."), buttons: this.joinButtons(g) }).catch(() => {});
+      // Ko'p kishi ketma-ket bossa — ro'yxat 1,5 soniyada bir marta yangilanadi (Telegram limitiga tushmaslik uchun)
+      if (g.joinRef && !g.joinEditQueued) {
+        g.joinEditQueued = true;
+        setTimeout(() => {
+          g.joinEditQueued = false;
+          if (this.games.get(chatId) !== g || g.phase !== 'join' || !g.joinRef) return;
+          void this.o.transport.edit(chatId, g.joinRef, { html: this.joinText(g, "➕ Qo'shilish uchun tugmani bosing. Kamida 2 kishi kerak."), buttons: this.joinButtons(g) }).catch(() => {});
+        }, 1500);
+      }
       return { text: "Qo'shildingiz! ✅" };
     }
     if (action === 'go') {

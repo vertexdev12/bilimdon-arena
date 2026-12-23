@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import { webhookCallback } from 'grammy';
+import { run, type RunnerHandle } from '@grammyjs/runner';
 import { env } from './config/env';
 import { runMigrations } from './db/migrate';
 import { seedIfEmpty } from './db/seed';
@@ -58,14 +59,29 @@ async function main() {
     } else {
       await tgRetry(() => bot.api.deleteWebhook(), 'deleteWebhook');
       // Deploy paytida eski nusxa hali ishlayotgan bo'lsa Telegram 409 qaytaradi — yiqilmasdan kutib qayta ulanamiz
+      // grammY runner: yangilanishlar parallel qayta ishlanadi (katta guruhlar uchun), bir chat ichida — navbat bilan
+      await tgRetry(() => bot.init(), 'getMe');
+      app.log.info(`🤖 @${bot.botInfo.username} polling rejimida (runner)`);
+      let handle: RunnerHandle | null = null;
       const startPolling = (): void => {
-        bot.start({ allowed_updates: ['message', 'callback_query', 'pre_checkout_query', 'my_chat_member'], onStart: (me) => app.log.info(`🤖 @${me.username} polling rejimida`) })
-          .catch((e: { error_code?: number }) => {
-            if (e?.error_code !== 409) app.log.error(`bot polling: ${redact(e)}`);
-            else app.log.warn('Boshqa bot nusxasi hali ishlayapti (409) — 5 soniyadan keyin qayta ulanamiz');
-            setTimeout(startPolling, 5000);
-          });
+        handle = run(bot, {
+          runner: { fetch: { allowed_updates: ['message', 'callback_query', 'pre_checkout_query', 'my_chat_member'] }, retryInterval: 'exponential', maxRetryTime: 60_000 },
+          sink: { concurrency: 200 },
+        });
+        void handle.task()?.catch((e: { error_code?: number }) => {
+          if (e?.error_code === 409) app.log.warn('Boshqa bot nusxasi hali ishlayapti (409) — 5 soniyadan keyin qayta ulanamiz');
+          else app.log.error(`bot polling: ${redact(e)}`);
+        }).finally(() => { if (!stopping) setTimeout(startPolling, 5000); });
       };
+      let stopping = false;
+      // Deploy paytida eski nusxa pollingni darhol to'xtatadi (409 to'qnashuvi qisqaradi), keyin jarayon tugaydi
+      const stop = () => {
+        stopping = true;
+        const h = handle as RunnerHandle | null;
+        void Promise.resolve(h?.isRunning() ? h.stop() : undefined).catch(() => {}).finally(() => process.exit(0));
+      };
+      process.once('SIGTERM', stop);
+      process.once('SIGINT', stop);
       startPolling();
     }
     await setBotCommands(bot).catch((e) => app.log.warn(`setMyCommands: ${redact(e)}`));

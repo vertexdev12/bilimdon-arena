@@ -30,6 +30,10 @@ export const users = pgTable('users', {
   lastActiveDay: date('last_active_day'),
   referredBy: tgId('referred_by'),
   equippedFrame: text('equipped_frame'),
+  /** taqilgan nishon (do'kondan), masalan badge_brain */
+  equippedBadge: text('equipped_badge'),
+  /** o'yin dizaynlari: o'yin slug → skin id */
+  skins: jsonb('skins').$type<Record<string, string>>().notNull().default({}),
   favoriteGames: jsonb('favorite_games').$type<string[]>().notNull().default([]),
   isBanned: boolean('is_banned').notNull().default(false),
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
@@ -42,6 +46,10 @@ export const groups = pgTable('groups', {
   username: text('username'),
   isActive: boolean('is_active').notNull().default(true),
   settings: jsonb('settings').$type<{ quizSubjects?: string[]; roundTimeSec?: number }>().notNull().default({}),
+  /** Guruh obunasi: shu vaqtgacha to'langan */
+  paidUntil: timestamp('paid_until', { withTimezone: true }),
+  /** Admin bergan bepul kirish (hamkor guruhlar) */
+  isFree: boolean('is_free').notNull().default(false),
   createdAt: createdAt(),
 });
 
@@ -106,7 +114,7 @@ export const gameSessions = pgTable('game_sessions', {
   startedAt: timestamp('started_at', { withTimezone: true }),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
   createdAt: createdAt(),
-}, (t) => [index('game_sessions_status_idx').on(t.status), index('game_sessions_chat_idx').on(t.chatId)]);
+}, (t) => [index('game_sessions_status_idx').on(t.status), index('game_sessions_chat_idx').on(t.chatId), index('game_sessions_creator_idx').on(t.createdBy, t.status)]);
 
 export const sessionPlayers = pgTable('session_players', {
   sessionId: text('session_id').notNull().references(() => gameSessions.id, { onDelete: 'cascade' }),
@@ -115,7 +123,7 @@ export const sessionPlayers = pgTable('session_players', {
   score: integer('score').notNull().default(0),
   result: text('result'), // win | loss | draw
   joinedAt: createdAt(),
-}, (t) => [primaryKey({ columns: [t.sessionId, t.userId] })]);
+}, (t) => [primaryKey({ columns: [t.sessionId, t.userId] }), index('session_players_user_idx').on(t.userId)]);
 
 export const chessGames = pgTable('chess_games', {
   sessionId: text('session_id').primaryKey().references(() => gameSessions.id, { onDelete: 'cascade' }),
@@ -292,5 +300,7 @@ export const dailyProgress = pgTable('daily_progress', {
   wordSolved: boolean('word_solved').notNull().default(false),
   gamesPlayed: integer('games_played').notNull().default(0),
   coinsEarned: integer('coins_earned').notNull().default(0),
+  /** kunlik so'zda ochilgan harflar o'rni (do'kondagi maslahat) */
+  wordHints: jsonb('word_hints').$type<number[]>().notNull().default([]),
   questsClaimed: jsonb('quests_claimed').$type<string[]>().notNull().default([]),
 }, (t) => [primaryKey({ columns: [t.userId, t.day] })]);

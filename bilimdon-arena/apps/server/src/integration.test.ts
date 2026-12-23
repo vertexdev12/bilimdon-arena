@@ -209,3 +209,89 @@ describe('shashka va billiard sessiyalari', () => {
     expect(joined).toEqual([]); // yaratuvchi createSession'da o'tiradi; ikkinchisi qo'shilganda o'yin boshlanadi
   });
 });
+
+describe("do'kon, guruh obunasi va anti-cheat", () => {
+  it("buy is atomic (no double charge), equip/unequip, consumables and the daily hint", async () => {
+    const shop = await import('./modules/shop');
+    const daily = await import('./modules/daily');
+    await m.users.upsertUser({ id: 801, first_name: 'Xaridor' });
+    await m.coins.changeCoins({ userId: 801, amount: 1000, reason: 'test' });
+    // bir vaqtda ikki xarid — faqat bittasi o'tadi
+    const res = await Promise.allSettled([shop.buyItem(801, 'frame_gold'), shop.buyItem(801, 'frame_gold')]);
+    expect(res.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect((await m.users.getUser(801))!.coins).toBe(200);
+    await expect(shop.buyItem(801, 'frame_fire')).rejects.toThrow(/yetarli/);
+    await expect(shop.equipItem(801, 'frame_fire', true)).rejects.toThrow(/yo'q/);
+    expect((await shop.equipItem(801, 'frame_gold', true)).frame).toBe('frame_gold');
+    expect((await shop.equipItem(801, 'frame_gold', false)).frame).toBeNull();
+    // eski boostlar sotilmaydi
+    await expect(shop.buyItem(801, 'boost_5050')).rejects.toThrow(/sotilmaydi/);
+    // harf ochish: sarflanadi, kuniga 2 ta
+    await expect(daily.useDailyHint(801)).rejects.toThrow(/qolmagan/);
+    for (let i = 0; i < 3; i++) await shop.buyItem(801, 'hint_daily');
+    const d1 = await daily.useDailyHint(801);
+    expect(d1.hints).toHaveLength(1);
+    expect(d1.hintItems).toBe(2);
+    await daily.useDailyHint(801);
+    await expect(daily.useDailyHint(801)).rejects.toThrow(/2 ta/);
+  });
+
+  it('streak shield keeps the streak after one missed day', async () => {
+    const shop = await import('./modules/shop');
+    const { dailyKey } = await import('@bilimdon/shared');
+    await m.users.upsertUser({ id: 802, first_name: 'Seriya' });
+    await m.coins.changeCoins({ userId: 802, amount: 150, reason: 'test' });
+    await shop.buyItem(802, 'boost_streak');
+    const { eq } = await import('drizzle-orm');
+    await m.db.db.update(m.db.schema.users).set({ streakDays: 9, lastActiveDay: dailyKey(new Date(Date.now() - 2 * 86400_000)) }).where(eq(m.db.schema.users.id, 802));
+    await m.users.touchDailyStreak(802);
+    expect((await m.users.getUser(802))!.streakDays).toBe(10);
+    expect(await shop.itemCount(802, 'boost_streak')).toBe(0);
+  });
+
+  it('group access: trial → expired → paid via Stars (idempotent), free groups', async () => {
+    const ga = await import('./modules/groupAccess');
+    const settings = await import('./modules/settings');
+    const { eq } = await import('drizzle-orm');
+    const { db, schema } = m.db;
+    await m.users.upsertUser({ id: 803, first_name: 'Tolovchi' });
+    await db.insert(schema.groups).values({ id: -100777, title: 'Pullik guruh' });
+    expect((await ga.groupAccess(-100777)).kind).toBe('off'); // standart: o'chiq
+    await settings.setSetting('groupAccess', { enabled: true, monthlyStars: 100, trialDays: 3 });
+    ga.invalidateGroupAccess(-100777);
+    expect((await ga.groupAccess(-100777)).kind).toBe('trial');
+    await db.update(schema.groups).set({ createdAt: new Date(Date.now() - 10 * 86400_000) }).where(eq(schema.groups.id, -100777));
+    ga.invalidateGroupAccess(-100777);
+    expect((await ga.groupAccess(-100777)).ok).toBe(false);
+
+    const payload = 'group_month:803:-100777';
+    expect(await m.payments.validatePreCheckout(payload, 100, 'XTR', 803)).toBeNull();
+    expect(await m.payments.validatePreCheckout(payload, 50, 'XTR', 803)).toMatch(/Narx/);
+    expect(await m.payments.validatePreCheckout('group_month:803:-1', 100, 'XTR', 803)).toMatch(/Guruh/);
+    const sp = { currency: 'XTR', total_amount: 100, invoice_payload: payload, telegram_payment_charge_id: 'grp_1', provider_payment_charge_id: '' };
+    const r = await m.payments.fulfillPayment(803, sp as never);
+    expect('groupId' in r && r.groupId).toBe(-100777);
+    expect((await m.payments.fulfillPayment(803, sp as never)).duplicate).toBe(true);
+    const a = await ga.groupAccess(-100777);
+    expect(a.kind).toBe('paid');
+    expect(a.until!.getTime()).toBeGreaterThan(Date.now() + 29 * 86400_000);
+
+    await db.insert(schema.groups).values({ id: -100778, title: 'Hamkor', createdAt: new Date(Date.now() - 30 * 86400_000) });
+    expect((await ga.groupAccess(-100778)).ok).toBe(false);
+    await ga.setGroupFree(-100778, true);
+    expect((await ga.groupAccess(-100778)).kind).toBe('free');
+    await settings.setSetting('groupAccess', { enabled: false });
+  });
+
+  it('farmed duels (instant resign, same pair over and over) give no points', async () => {
+    for (const id of [811, 812]) await m.users.upsertUser({ id, first_name: `F${id}` });
+    const ws = { readyState: 1, send: () => {} } as never;
+    m.rooms.rooms.onMatchStarted = async () => {};
+    const id = await m.sessions.createSession({ gameSlug: 'xo', creatorId: 811 });
+    await m.rooms.rooms.join({ ws, userId: 812, name: 'B' }, id);
+    await m.rooms.rooms.resign(812, id);
+    expect((await m.users.getUser(811))!.xp).toBe(0);
+    const g = await m.lb.globalRank(811);
+    expect(g).toBeNull();
+  });
+});

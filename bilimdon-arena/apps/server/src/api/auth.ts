@@ -23,12 +23,25 @@ export async function authenticate(raw: string): Promise<AuthContext> {
   } else {
     init = verifyInitData(raw, env.BOT_TOKEN, env.INIT_DATA_MAX_AGE);
   }
-  const { user, created } = await upsertUser(init.user);
+  const { user, created } = await upsertUser(init.user, { fresh: true });
   if (created) {
     const sp = parseStartParam(init.startParam);
     if (sp.kind === 'referral') await registerReferral(sp.referrerId, user.id, true);
   }
   return { user, init, created };
+}
+
+/** Har foydalanuvchiga: 10 soniyada ko'pi bilan 80 so'rov (bot/skript bilan bombardimon qilishga qarshi) */
+const hits = new Map<number, { n: number; at: number }>();
+function rateLimit(userId: number) {
+  const now = Date.now();
+  const h = hits.get(userId);
+  if (!h || now - h.at > 10_000) {
+    if (hits.size > 50_000) hits.clear();
+    hits.set(userId, { n: 1, at: now });
+    return;
+  }
+  if (++h.n > 80) throw Object.assign(new Error("Juda ko'p so'rov. Biroz kuting."), { statusCode: 429 });
 }
 
 export async function requireAuth(req: FastifyRequest): Promise<AuthContext> {
@@ -42,6 +55,7 @@ export async function requireAuth(req: FastifyRequest): Promise<AuthContext> {
     err.statusCode = 401;
     throw err;
   }
+  rateLimit(ctx.user.id);
   if (ctx.user.isBanned && !isAdmin(ctx.user.id)) throw Object.assign(new Error('🚫 Hisobingiz bloklangan'), { statusCode: 403 });
   return ctx;
 }

@@ -4,6 +4,8 @@ import { getGame } from '@bilimdon/shared';
 import { api, type Me, type Quest, type LbRow } from '../lib/api';
 import { Emblem } from '../components/Emblem';
 import { Coin } from '../components/Coin';
+import { BADGES, SUPPORT_URL } from '@bilimdon/shared';
+import { openLink } from '../lib/telegram';
 
 const DUELS = ['shaxmat', 'shashka', 'billiard', 'xo'];
 import type { Overlay } from '../App';
@@ -33,7 +35,7 @@ export function Home({ me, open, goTab }: { me: Me; open: (o: Overlay) => void; 
         <span className="coin-pill" aria-label={`${u.coins} tanga`}><Coin size={30} />{u.coins.toLocaleString('uz')} <small>tanga</small></span>
         <div className="xp-stat"><b>{u.xp}</b><small>ball</small></div>
       </header>
-      <h1 className="hello">{u.firstName}{u.isPremium && <span className="vip" title="Premium">Bilimdon</span>}</h1>
+      <h1 className="hello">{u.firstName}{u.badge && BADGES[u.badge] && <span className="badge-mark" title="Nishon"> {BADGES[u.badge]}</span>}{u.isPremium && <span className="vip" title="Premium">Bilimdon</span>}</h1>
       <div className="xpbar" aria-label={`Tajriba ${u.xp} / ${nextLevelXp}`}><i style={{ width: `${Math.min(100, (u.xp / nextLevelXp) * 100)}%` }} /></div>
       <p className="muted">{u.level}-daraja · {u.streakDays} kunlik seriya</p>
       {u.isAdmin && <button className="btn ghost small" style={{ marginTop: 8 }} onClick={() => open({ kind: 'admin' })}>⚙️ Admin panel</button>}
@@ -118,6 +120,12 @@ export function Home({ me, open, goTab }: { me: Me; open: (o: Overlay) => void; 
           <button className="btn small" onClick={() => navigator.clipboard?.writeText(me.referralLink)}>Havolani nusxalash</button>
         </div>
       </section>
+
+      <button className="support-card" onClick={() => openLink(SUPPORT_URL)}>
+        <span className="big" aria-hidden>💬</span>
+        <span className="grow"><b>Yordam va takliflar</b><small className="muted">Savol, xato yoki to'lov muammosi — @groupmini_games ga yozing</small></span>
+        <span aria-hidden>›</span>
+      </button>
     </div>
   );
 }

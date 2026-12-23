@@ -17,6 +17,13 @@ export interface SettingsMap {
     referralRewardCoins: number;
     premiumMonthlyStars: number;
   };
+  /** Guruh obunasi: botni guruhda ishlatish pullik (oylik Stars) */
+  groupAccess: {
+    enabled: boolean;
+    monthlyStars: number;
+    /** yangi guruhga bepul sinov kunlari */
+    trialDays: number;
+  };
   /** Guruh o'yinlarining vaqtlari (soniyada) — admin paneldan o'zgartiriladi */
   timing: {
     /** o'yin slug → bitta savolga javob berish vaqti */
@@ -39,6 +46,7 @@ export const TIMED_GAMES = ['quiz', 'bayroq', 'matematika', 'soz', 'maqol', 'emo
 export const DEFAULT_SETTINGS: SettingsMap = {
   subscription: { enabled: false, exemptTelegramPremium: false, exemptAppPremium: true, checkInGroups: false },
   economy: { dailyCoinCap: 500, referralRewardCoins: 100, premiumMonthlyStars: 150 },
+  groupAccess: { enabled: false, monthlyStars: 100, trialDays: 3 },
   timing: { answerSec: Object.fromEntries(TIMED_GAMES.map((g) => [g, 3])), pauseSec: 3, voteSec: 12, soztopSec: 120, zanjirTurnSec: 20, zanjirJoinSec: 40 },
 };
 

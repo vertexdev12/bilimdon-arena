@@ -11,6 +11,14 @@ export async function createSession(opts: { gameSlug: string; creatorId: number;
   const def = getGame(opts.gameSlug);
   const rt = REALTIME_GAMES[opts.gameSlug];
   if (!def || !rt) throw new Error('Bu o\'yin hozircha Mini App sessiyasini qo\'llamaydi');
+  // Spamga qarshi: bir kishida ko'pi bilan 3 ta kutilayotgan duel — eskisi bekor qilinadi
+  const waiting = await db.select({ id: schema.gameSessions.id }).from(schema.gameSessions)
+    .where(and(eq(schema.gameSessions.createdBy, opts.creatorId), eq(schema.gameSessions.status, 'waiting')))
+    .orderBy(desc(schema.gameSessions.createdAt));
+  if (waiting.length >= 3) {
+    await db.update(schema.gameSessions).set({ status: 'cancelled' })
+      .where(and(inArray(schema.gameSessions.id, waiting.slice(2).map((w) => w.id)), eq(schema.gameSessions.status, 'waiting')));
+  }
   const id = newSessionId();
   const state = rt.init(Date.now());
   await db.insert(schema.gameSessions).values({

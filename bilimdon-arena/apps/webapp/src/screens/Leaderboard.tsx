@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type LbRow } from '../lib/api';
+import { Emblem } from '../components/Emblem';
 
 export function Board({ rows, unit = 'ball' }: { rows: LbRow[]; unit?: string }) {
   if (!rows.length) return <p className="empty">Hali hech kim ball to'plamagan. Birinchi bo'ling.</p>;
@@ -7,7 +8,7 @@ export function Board({ rows, unit = 'ball' }: { rows: LbRow[]; unit?: string })
     <ol className="board">
       {rows.map((r) => (
         <li key={r.id} className={r.rank <= 3 ? `top top${r.rank}` : ''}>
-          <span className="rank">{r.rank}</span><span className="grow">{r.name}</span><b>{r.score}</b><small>{unit}</small>
+          <span className="rank">{r.rank}</span>{r.frame && <Emblem level={r.rank} frame={r.frame} size={26} />}<span className="grow">{r.name}{r.badge && <span className="badge-mark"> {r.badge}</span>}</span><b>{r.score}</b><small>{unit}</small>
         </li>
       ))}
     </ol>

@@ -1,3 +1,4 @@
+import { boardVars, useSkin } from '../lib/skins';
 import { useMemo, useState } from 'react';
 import { Chess, type Square } from 'chess.js';
 
@@ -10,6 +11,7 @@ const FILES = 'abcdefgh';
 export function ChessBoard({ fen, flipped, canMove, lastMove, onMove }: {
   fen: string; flipped: boolean; canMove: boolean; lastMove?: { from: string; to: string }; onMove: (from: string, to: string, promotion?: Promotion) => void;
 }) {
+  const skin = useSkin('shaxmat');
   const chess = useMemo(() => new Chess(fen), [fen]);
   const [sel, setSel] = useState<Square | null>(null);
   const [promo, setPromo] = useState<{ from: Square; to: Square } | null>(null);
@@ -47,7 +49,7 @@ export function ChessBoard({ fen, flipped, canMove, lastMove, onMove }: {
         <button className="btn ghost small" onClick={() => setPromo(null)}>Bekor qilish</button>
       </div>
     )}
-    <div className="chess" role="grid" aria-label="Shaxmat taxtasi">
+    <div className="chess" role="grid" aria-label="Shaxmat taxtasi" style={boardVars(skin)}>
       {ranks.map((r) => files.map((f) => {
         const sq = `${f}${r}` as Square;
         const p = chess.get(sq);

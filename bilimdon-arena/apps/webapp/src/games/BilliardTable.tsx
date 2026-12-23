@@ -1,3 +1,4 @@
+import { useSkin } from '../lib/skins';
 import { useEffect, useRef, useState } from 'react';
 import { BT, POCKETS, groupOf, simulateShot, type Ball, type BilliardPosition } from '@bilimdon/shared';
 
@@ -14,6 +15,7 @@ const RAIL = 34; // stol ramkasi (stol birligida)
 export function BilliardTable({ pos, canShoot, onShoot }: {
   pos: BilliardPosition; canShoot: boolean; onShoot: (angle: number, power: number) => void;
 }) {
+  const cloth = useSkin('billiard');
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [scale, setScale] = useState(0.5);
@@ -87,7 +89,7 @@ export function BilliardTable({ pos, canShoot, onShoot }: {
     roundRect(g, 6, 6, BT.H + 2 * RAIL - 12, BT.W + 2 * RAIL - 12, 22); g.fill();
     // movut
     const felt = g.createRadialGradient(RAIL + BT.H / 2, RAIL + BT.W / 2, 40, RAIL + BT.H / 2, RAIL + BT.W / 2, BT.W * 0.7);
-    felt.addColorStop(0, '#1FB5A8'); felt.addColorStop(1, '#0E6F73');
+    felt.addColorStop(0, cloth?.[0] ?? '#1FB5A8'); felt.addColorStop(1, cloth?.[1] ?? '#0E6F73');
     g.fillStyle = felt;
     g.fillRect(RAIL, RAIL, BT.H, BT.W);
     // bosh chiziq

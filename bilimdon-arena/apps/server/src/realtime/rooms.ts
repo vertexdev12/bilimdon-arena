@@ -23,6 +23,8 @@ interface Room {
   drawOfferBy: number | null;
   conns: Set<Conn>;
   result: { winnerUserId: number | null; reason: string } | null;
+  /** qabul qilingan yurishlar soni (soxta duellarni aniqlash uchun) */
+  moves: number;
   /** navbatma-navbat bajarish (bitta xonada parallel yurishlar bo'lmasligi uchun) */
   queue: Promise<unknown>;
 }
@@ -61,6 +63,8 @@ export class RoomManager {
       players, state: s.state, startedAt: s.startedAt?.getTime() ?? null, drawOfferBy: null, conns: new Set(),
       result: s.status === 'finished' ? { winnerUserId: s.winnerUserId, reason: s.endReason ?? 'normal' } : null,
       queue: Promise.resolve(),
+      // qayta tiklangan faol o'yin — yurishlar sonini bilmaymiz, jazolamaymiz
+      moves: s.status === 'active' ? 99 : 0,
     };
     this.rooms.set(id, room);
     return room;
@@ -132,6 +136,7 @@ export class RoomManager {
       const to = rt.checkTimeout?.(room.state, now);
       if (to) return this.finish(room, to);
       room.state = rt.applyMove(room.state, seat, move, now);
+      room.moves++;
       room.drawOfferBy = null;
       await db.update(schema.gameSessions).set({ state: room.state }).where(eq(schema.gameSessions.id, room.id));
       const out = rt.outcome(room.state);
@@ -175,6 +180,7 @@ export class RoomManager {
     await finishRealtimeSession({
       sessionId: room.id, gameSlug: room.gameSlug, chatId: room.chatId, chatMessageId: room.chatMessageId,
       players: room.players, winnerSeat: out.winnerSeat, reason: out.reason, startedAt: room.startedAt ?? Date.now(), finalState: room.state,
+      moves: room.moves,
     });
     setTimeout(() => { if (!room.conns.size) this.rooms.delete(room.id); }, 60_000);
   }

@@ -1,10 +1,34 @@
 /** Demo rejim: backend'siz Vercel preview'da UI va o'yinlarni ko'rsatish uchun. Ma'lumotlar haqiqiy emas. */
-import { DAILY_WORDS, dailyKey, dailyWordIndex, isValidGuessShape, normalizeUz, scoreGuess, GAMES, boltaReplay, type BoltaTap } from '@bilimdon/shared';
+import { splitUzLetters, DAILY_WORDS, dailyKey, dailyWordIndex, isValidGuessShape, normalizeUz, scoreGuess, GAMES, boltaReplay, type BoltaTap } from '@bilimdon/shared';
 
 const KEY = `bilimdon-demo-${dailyKey()}`;
-const load = (): { guesses: string[]; coins: number; favs: string[]; owned: string[] } =>
-  JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? { guesses: [], coins: 750, favs: ['quiz', 'shaxmat'], owned: [] };
-const save = (s: ReturnType<typeof load>) => localStorage.setItem(KEY, JSON.stringify(s));
+interface DemoState { guesses: string[]; coins: number; favs: string[]; owned: string[]; hints: number[]; frame: string | null; badge: string | null; skins: Record<string, string> }
+const load = (): DemoState => ({
+  guesses: [], coins: 1750, favs: ['quiz', 'shaxmat'], owned: ['frame_gold', 'badge_brain', 'hint_daily'], hints: [], frame: 'frame_gold', badge: 'badge_brain', skins: {},
+  ...(JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? {}),
+});
+/** Do'kon (server seed bilan bir xil) */
+const SHOP: { id: string; category: string; gameSlug: string | null; title: string; description?: string; priceCoins: number }[] = [
+  { id: 'frame_silver', category: 'frame', gameSlug: null, title: 'Kumush ramka', priceCoins: 300 },
+  { id: 'frame_gold', category: 'frame', gameSlug: null, title: 'Oltin ramka', priceCoins: 800 },
+  { id: 'frame_neon', category: 'frame', gameSlug: null, title: 'Neon ramka', priceCoins: 1200 },
+  { id: 'frame_aqua', category: 'frame', gameSlug: null, title: 'Aquamarin ramka', priceCoins: 1500 },
+  { id: 'frame_fire', category: 'frame', gameSlug: null, title: 'Olov ramka', priceCoins: 2000 },
+  { id: 'frame_rainbow', category: 'frame', gameSlug: null, title: 'Kamalak ramka', priceCoins: 3000 },
+  { id: 'badge_star', category: 'badge', gameSlug: null, title: 'Yulduz nishoni ⭐', priceCoins: 400 },
+  { id: 'badge_brain', category: 'badge', gameSlug: null, title: 'Bilimdon nishoni 🧠', priceCoins: 600 },
+  { id: 'badge_fire', category: 'badge', gameSlug: null, title: 'Olov nishoni 🔥', priceCoins: 900 },
+  { id: 'badge_crown', category: 'badge', gameSlug: null, title: 'Toj nishoni 👑', priceCoins: 1500 },
+  { id: 'badge_diamond', category: 'badge', gameSlug: null, title: 'Olmos nishoni 💎', priceCoins: 2500 },
+  { id: 'skin_chess_marble', category: 'skin', gameSlug: 'shaxmat', title: 'Shaxmat: Marmar taxta', priceCoins: 700 },
+  { id: 'skin_chess_neon', category: 'skin', gameSlug: 'shaxmat', title: 'Shaxmat: Neon taxta', priceCoins: 900 },
+  { id: 'skin_draughts_wood', category: 'skin', gameSlug: 'shashka', title: "Shashka: Yog'och taxta", priceCoins: 600 },
+  { id: 'skin_billiard_red', category: 'skin', gameSlug: 'billiard', title: 'Billiard: Qizil movut', priceCoins: 600 },
+  { id: 'skin_billiard_blue', category: 'skin', gameSlug: 'billiard', title: "Billiard: Ko'k movut", priceCoins: 600 },
+  { id: 'boost_streak', category: 'boost', gameSlug: null, title: 'Seriya himoyasi', description: "Bir kun o'ynamasangiz ham kunlik seriya uzilmaydi (o'zi ishlatiladi)", priceCoins: 150 },
+  { id: 'hint_daily', category: 'boost', gameSlug: 'soz', title: "Kunlik so'z: harf ochish", description: "Bugungi so'zdan bitta harfni ochadi (kuniga 2 ta)", priceCoins: 40 },
+];
+const save = (s: DemoState) => localStorage.setItem(KEY, JSON.stringify(s));
 
 const demoRuns = new Map<string, number>();
 const demoTournaments = () => {
@@ -21,10 +45,15 @@ const demoTournaments = () => {
 const people = ['Dilnoza', 'Jasur', 'Malika', 'Sardor', 'Nodira', 'Bekzod', 'Shahzoda', 'Otabek', 'Gulnora', 'Aziz'];
 const groups = ['Fizmat 11-B', 'Samarqand bilimdonlari', 'IT Park rezidentlari', 'Navoiy kitobxonlari', 'Toshkent shaxmatchilari', 'Andijon olimpiadachilari'];
 
-function daily(guesses: string[]) {
+function daily(guesses: string[], s: DemoState) {
   const answer = DAILY_WORDS[dailyWordIndex()]!;
   const solved = guesses.some((g) => normalizeUz(g) === answer);
-  return { day: dailyKey(), maxTries: 6, solved, rows: guesses.map((g) => ({ guess: g, marks: scoreGuess(answer, g) })), answer: solved || guesses.length >= 6 ? answer : null };
+  const done = solved || guesses.length >= 6;
+  const letters = splitUzLetters(answer);
+  return {
+    day: dailyKey(), maxTries: 6, solved, rows: guesses.map((g) => ({ guess: g, marks: scoreGuess(answer, g) })), answer: done ? answer : null,
+    hints: s.hints.map((pos) => ({ pos, letter: letters[pos]! })), hintsLeft: done ? 0 : 2 - s.hints.length, hintItems: s.owned.filter((x) => x === 'hint_daily').length,
+  };
 }
 
 export async function demoApi<T>(path: string, opts: { method?: string; body?: unknown }): Promise<T> {
@@ -35,7 +64,7 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
     switch (p) {
       case '/api/me':
         return {
-          user: { id: 1, firstName: 'Mehmon', username: null, photoUrl: null, coins: s.coins, xp: 1340, level: 4, streakDays: 3, ratingChess: 1284, ratingXo: 1190, frame: 'frame_gold', isPremium: false, favoriteGames: s.favs, isAdmin: true },
+          user: { id: 1, firstName: 'Mehmon', username: null, photoUrl: null, coins: s.coins, xp: 1340, level: 4, streakDays: 3, ratingChess: 1284, ratingXo: 1190, frame: s.frame, badge: s.badge, skins: s.skins, isPremium: false, favoriteGames: s.favs, isAdmin: true },
           subscription: { ok: true, missing: [] }, startParam: { kind: 'none' }, referralLink: 'https://t.me/BilimdonArenaBot/play?startapp=r_1', onlineNow: 128,
         };
       case '/api/games': return GAMES;
@@ -50,29 +79,20 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
       case '/api/quests':
         return { streakDays: 3, quests: [
           { id: 'play3', title: "3 ta o'yin o'ynang", progress: 1, goal: 3, reward: 30 },
-          { id: 'daily_word', title: "Kunlik so'zni toping", progress: daily(s.guesses).solved ? 1 : 0, goal: 1, reward: 20 },
+          { id: 'daily_word', title: "Kunlik so'zni toping", progress: daily(s.guesses, s).solved ? 1 : 0, goal: 1, reward: 20 },
         ] };
-      case '/api/daily/word': return daily(s.guesses);
+      case '/api/daily/word': return daily(s.guesses, s);
       case '/api/daily/word/guess': {
         const g = normalizeUz((opts.body as { guess: string }).guess);
         if (!isValidGuessShape(g)) throw new Error("5 ta harfli so'z kiriting");
         s.guesses.push(g); save(s);
-        return daily(s.guesses);
+        return daily(s.guesses, s);
       }
       case '/api/referrals':
         return { link: 'https://t.me/BilimdonArenaBot/play?startapp=r_1', invited: 4, qualified: 2, pending: [{ games: 1, seconds: 95 }, { games: 2, seconds: 150 }],
           milestones: [{ friends: 3, title: "3 do'st: Sandiq + emoji" }, { friends: 5, title: "5 do'st: 3 kun Premium" }] };
       case '/api/shop':
-        return { coins: s.coins, owned: s.owned.map((itemId) => ({ itemId })), items: [
-          { id: 'frame_silver', category: 'frame', gameSlug: null, title: 'Kumush ramka', priceCoins: 300, priceStars: null, allowedInTournaments: true },
-          { id: 'frame_gold', category: 'frame', gameSlug: null, title: 'Oltin ramka', priceCoins: 800, priceStars: null, allowedInTournaments: true },
-          { id: 'frame_neon', category: 'frame', gameSlug: null, title: 'Neon ramka', priceCoins: 1200, priceStars: null, allowedInTournaments: true },
-          { id: 'frame_fire', category: 'frame', gameSlug: null, title: 'Olov ramka', priceCoins: 2000, priceStars: null, allowedInTournaments: true },
-          { id: 'badge_brain', category: 'badge', gameSlug: null, title: 'Animatsiyali "Bilimdon" nishoni', priceCoins: 600, priceStars: null, allowedInTournaments: true },
-          { id: 'skin_chess_marble', category: 'skin', gameSlug: 'shaxmat', title: 'Shaxmat: Marmar taxta', priceCoins: 700, priceStars: null, allowedInTournaments: true },
-          { id: 'boost_5050', category: 'boost', gameSlug: 'quiz', title: '50/50', priceCoins: 50, priceStars: null, allowedInTournaments: false },
-          { id: 'boost_freeze', category: 'boost', gameSlug: 'quiz', title: "Vaqtni to'xtatish (5s)", priceCoins: 70, priceStars: null, allowedInTournaments: false },
-        ], starsProducts: [
+        return { coins: s.coins, owned: [...new Set(s.owned)].map((itemId) => ({ itemId, quantity: s.owned.filter((x) => x === itemId).length })), items: SHOP.map((x) => ({ ...x, priceStars: null, allowedInTournaments: true })), starsProducts: [
           { sku: 'coins_500', title: '500 tanga', description: '', stars: 50 },
           { sku: 'coins_1200', title: '1200 tanga (+20%)', description: '', stars: 100 },
           { sku: 'coins_3000', title: '3000 tanga (+50%)', description: '', stars: 200 },
@@ -80,15 +100,43 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
           { sku: 'premium_gift_month', title: "Premium sovg'a (1 oy)", description: "Do'stingizga 30 kunlik Premium", stars: 150, giftable: true },
         ] };
       case '/api/shop/buy': {
-        const id = (opts.body as { itemId: string }).itemId;
-        const price = { frame_silver: 300, frame_gold: 800, frame_neon: 1200, frame_fire: 2000, badge_brain: 600, skin_chess_marble: 700, boost_5050: 50, boost_freeze: 70 }[id] ?? 0;
-        if (s.coins < price) throw new Error('Tangalar yetarli emas');
-        s.coins -= price; s.owned.push(id); save(s);
+        const it = SHOP.find((x) => x.id === (opts.body as { itemId: string }).itemId);
+        if (!it) throw new Error('Mahsulot topilmadi');
+        if (it.category !== 'boost' && s.owned.includes(it.id)) throw new Error('Sizda allaqachon bor');
+        if (s.coins < it.priceCoins) throw new Error('Tangalar yetarli emas');
+        s.coins -= it.priceCoins; s.owned.push(it.id); save(s);
         return { coins: s.coins };
+      }
+      case '/api/shop/equip': {
+        const { itemId, on = true } = opts.body as { itemId: string; on?: boolean };
+        const it = SHOP.find((x) => x.id === itemId);
+        if (!it || !s.owned.includes(itemId)) throw new Error("Bu buyum sizda yo'q");
+        if (it.category === 'frame') s.frame = on ? itemId : null;
+        else if (it.category === 'badge') s.badge = on ? itemId : null;
+        else if (it.gameSlug) { if (on) s.skins[it.gameSlug] = itemId; else delete s.skins[it.gameSlug]; }
+        save(s);
+        return { frame: s.frame, badge: s.badge, skins: s.skins };
+      }
+      case '/api/daily/word/hint': {
+        const k = s.owned.indexOf('hint_daily');
+        if (k < 0) throw new Error("«Harf ochish» qolmagan — do'kondan oling");
+        if (s.hints.length >= 2) throw new Error("Kuniga ko'pi bilan 2 ta harf ochiladi");
+        const pos = [0, 1, 2, 3, 4].find((i) => !s.hints.includes(i))!;
+        s.owned.splice(k, 1); s.hints.push(pos); save(s);
+        return daily(s.guesses, s);
       }
       case '/api/admin/words':
         if (opts.method && opts.method !== 'GET') throw new Error("Demo rejimda o'zgarishlar saqlanmaydi");
         return path.includes('zanjir') ? { game: 'zanjir', builtIn: 30334, words: [] } : { game: 'soztop', builtIn: 1006, words: [{ id: 2, word: 'kosmik kema' }, { id: 1, word: 'samovar' }] };
+      case '/api/admin/groups': {
+        const d = (n: number) => new Date(Date.now() + n * 86400_000).toISOString();
+        return { settings: { enabled: true, monthlyStars: 100, trialDays: 3 }, groups: [
+          { id: -1001, title: "Do'stlar so'z o'yini", username: 'dostlar_soz', isFree: true, paidUntil: null, access: 'free', until: null },
+          { id: -1002, title: 'Fizmat 11-B', username: null, isFree: false, paidUntil: d(18), access: 'paid', until: d(18) },
+          { id: -1003, title: 'Samarqand bilimdonlari', username: 'sam_bilim', isFree: false, paidUntil: null, access: 'trial', until: d(2) },
+          { id: -1004, title: 'IT Park rezidentlari', username: null, isFree: false, paidUntil: d(-3), access: 'expired', until: d(-3) },
+        ] };
+      }
       case '/api/tournaments':
         return { tournaments: demoTournaments() };
       case '/api/admin/tournaments':
@@ -114,7 +162,7 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
         return { score: r.score, death: r.death, best: Math.max(prev, r.score), isRecord: r.score > prev, points: Math.min(50, Math.floor(r.score / 4)), coins: 0 };
       }
       case '/api/admin/stats':
-        return { users: 12840, newToday: 214, active24h: 3120, premium: 386, banned: 12, groups: 642, payments: 1180, stars: 96400, online: 128 };
+        return { users: 12840, newToday: 214, active24h: 3120, premium: 386, banned: 12, groups: 642, paidGroups: 57, payments: 1180, stars: 96400, online: 128 };
       case '/api/admin/users':
         return { page: 0, hasMore: false, users: people.map((name, i) => ({
           id: 100200 + i, firstName: name, username: name.toLowerCase(), coins: 1500 - i * 120, level: 9 - (i % 5), isPremium: i % 4 === 0,
@@ -130,7 +178,8 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
         ] };
       case '/api/admin/settings':
         return { economy: { dailyCoinCap: 500, referralRewardCoins: 100, premiumMonthlyStars: 150 },
-          subscription: { enabled: false, checkInGroups: false, exemptTelegramPremium: false, exemptAppPremium: true }, channels: [],
+          subscription: { enabled: true, checkInGroups: false, exemptTelegramPremium: false, exemptAppPremium: true }, channels: [{ id: 1, title: 'Bilimdon yangiliklari', username: 'bilimdon_news', chatId: -1001 }],
+          groupAccess: { enabled: true, monthlyStars: 100, trialDays: 3 },
           timing: { answerSec: { quiz: 3, bayroq: 3, matematika: 3, soz: 3, maqol: 3, emoji: 3, ugc: 3 }, pauseSec: 3, voteSec: 12, soztopSec: 120, zanjirTurnSec: 20, zanjirJoinSec: 40 } };
       case '/api/payments/invoice': throw new Error("Stars to'lovi faqat Telegram ichida ishlaydi");
       case '/api/sessions': throw new Error("Onlayn duel uchun backend kerak. Demo'da bot bilan o'ynang.");
