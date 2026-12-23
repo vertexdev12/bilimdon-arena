@@ -93,7 +93,13 @@ export async function validatePreCheckout(payload: string, totalAmount: number, 
   return null;
 }
 
-/** successful_payment: mahsulotni BERISH. Takroriy update kelsa ham ikki marta berilmaydi. */
+/** Mahsulotni berib bo'lmadi — to'lov qaytarilishi kerak (bot handler refundStarPayment qiladi) */
+export class RefundNeededError extends Error {}
+
+/**
+ * successful_payment: mahsulotni BERISH. Takroriy update kelsa ham ikki marta berilmaydi.
+ * Berish muvaffaqiyatsiz bo'lsa xato otiladi — chaqiruvchi Stars'ni qaytaradi (refundFailedPayment).
+ */
 export async function fulfillPayment(fromId: number, sp: SuccessfulPayment) {
   const { sku, buyerId, giftToId } = parsePayload(sp.invoice_payload);
   if (TOURNAMENT_SKU.test(sku)) {
@@ -102,6 +108,7 @@ export async function fulfillPayment(fromId: number, sp: SuccessfulPayment) {
     }).onConflictDoNothing().returning();
     if (!inserted.length) return { duplicate: true, product: undefined };
     const t = await fulfillTournamentPurchase(sku, buyerId, sp.telegram_payment_charge_id);
+    if (!t) throw new RefundNeededError("Turnir yopilgan yoki bekor qilingan");
     return { duplicate: false, product: t ? { sku, title: t.title, description: t.description, stars: t.stars } : undefined, target: buyerId, tournamentId: t?.t.id };
   }
   if (sku === LICENSE_SKU && giftToId) {
@@ -112,6 +119,7 @@ export async function fulfillPayment(fromId: number, sp: SuccessfulPayment) {
     }).onConflictDoNothing().returning();
     if (!inserted.length) return { duplicate: true, product: undefined };
     const l = await fulfillLicensePurchase(giftToId);
+    if (!l) throw new RefundNeededError('Litsenziya topilmadi');
     return { duplicate: false, product: { sku, title: 'Botni guruhingizda ishlatish', description: '', stars: sp.total_amount }, target: buyerId, license: l };
   }
   if (sku === GROUP_SKU && giftToId) {
@@ -130,7 +138,8 @@ export async function fulfillPayment(fromId: number, sp: SuccessfulPayment) {
     stars: sp.total_amount, isRecurring: !!sp.is_recurring,
     subscriptionExpiresAt: sp.subscription_expiration_date ? new Date(sp.subscription_expiration_date * 1000) : null,
   }).onConflictDoNothing().returning();
-  if (!inserted.length || !product) return { duplicate: !inserted.length, product };
+  if (!inserted.length) return { duplicate: true, product };
+  if (!product) throw new RefundNeededError('Mahsulot endi mavjud emas');
 
   const target = giftToId ?? buyerId;
   if (product.coins) {
@@ -138,6 +147,20 @@ export async function fulfillPayment(fromId: number, sp: SuccessfulPayment) {
   }
   if (product.premiumDays) await addPremiumDays(target, product.premiumDays);
   return { duplicate: false, product, target };
+}
+
+/**
+ * Mahsulot berilmagan to'lovni qaytarish: foydalanuvchi pul to'lab hech narsa olmay qolmasin.
+ * To'lov yozuvi bo'lsa "refunded" deb belgilanadi (takroriy update qayta bermasin).
+ */
+export async function refundFailedPayment(api: Api, userId: number, sp: SuccessfulPayment) {
+  await api.refundStarPayment(userId, sp.telegram_payment_charge_id);
+  const upd = await db.update(schema.payments).set({ status: 'refunded' }).where(eq(schema.payments.telegramChargeId, sp.telegram_payment_charge_id)).returning();
+  if (!upd.length) {
+    await db.insert(schema.payments).values({
+      userId, telegramChargeId: sp.telegram_payment_charge_id, payload: sp.invoice_payload, product: sp.invoice_payload.split(':')[0]!, stars: sp.total_amount, status: 'refunded',
+    }).onConflictDoNothing();
+  }
 }
 
 /** Admin: Stars'ni qaytarish (refundStarPayment) */

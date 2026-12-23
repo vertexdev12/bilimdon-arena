@@ -158,6 +158,9 @@ export async function validateTournamentPurchase(sku: string, userId: number, am
 export async function fulfillTournamentPurchase(sku: string, userId: number, chargeId: string) {
   const p = await tournamentProduct(sku);
   if (!p) return null;
+  // to'lov oynasi bekor qilishdan oldin ochilgan bo'lishi mumkin: yopilgan turnirga qatnashchi yozilmaydi (to'lov qaytariladi)
+  const ph = phase(p.t);
+  if (p.t.status !== 'scheduled' || (ph !== 'upcoming' && ph !== 'running')) return null;
   // birinchi to'lov — qatnashchi bo'ladi; keyingilari — +1 urinish (maksimal limitgacha)
   await db.insert(schema.tournamentEntries).values({ tournamentId: p.t.id, userId, chargeId, chargeIds: [chargeId], allowedAttempts: 1 })
     .onConflictDoUpdate({
@@ -171,6 +174,17 @@ export async function fulfillTournamentPurchase(sku: string, userId: number, cha
 }
 
 // ───────── O'ynash va natijalar ─────────
+
+/**
+ * Har urinish uchun savollar to'plami: 1-urinish — turnir seed'i, keyingilari — boshqa savollar
+ * (aks holda qayta urinishda bir xil savollarni yodlab olib javob berish mumkin edi).
+ * N-urinish hamma qatnashchi uchun bir xil — adolatli taqqoslash saqlanadi.
+ */
+export function attemptSeed(seed: number, attempt: number): number {
+  if (attempt <= 1) return seed;
+  const mixed = Math.imul(seed ^ Math.imul(attempt, 0x9e3779b1), 0x85ebca6b) >>> 0;
+  return (mixed % (2 ** 31 - 2)) + 1;
+}
 
 /** Savolli turnirda urinishni boshlash: boshlangan zahoti hisoblanadi (chiqib ketib qayta boshlab bo'lmaydi) */
 export async function startAttempt(tid: number, userId: number) {

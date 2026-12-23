@@ -3,7 +3,7 @@ import { sequentialize } from '@grammyjs/runner';
 import { autoRetry } from '@grammyjs/auto-retry';
 import { eq } from 'drizzle-orm';
 import { encodeStartParam, getGame, miniAppLink, parseStartParam, SUPPORT_URL, SUPPORT_USERNAME } from '@bilimdon/shared';
-import { activateCoinsPlan, bindLicense, createLicenseInvoiceLink, fmtDate, fmtDateTime, groupAccess, LicenseError, myLicenses, setAutoRenew, setGroupFree, type LicenseView } from '../modules/groupAccess';
+import { activateCoinsPlan, bindLicense, createLicenseInvoiceLink, fmtDate, fmtDateTime, groupAccess, LicenseError, migrateGroup, myLicenses, setAutoRenew, setGroupFree, type LicenseView } from '../modules/groupAccess';
 import { notifyPlayerJoined, sessionWebApp } from '../modules/invites';
 import { env, isAdmin } from '../config/env';
 import { db, schema } from '../db/client';
@@ -14,7 +14,7 @@ import { getSetting } from '../modules/settings';
 import { createSession, getSession, setSessionMessage, openSessionForChat, cancelWaitingForChat } from '../modules/sessions';
 import { setChatNotifier, esc } from '../modules/gameResults';
 import { top, groupAllTime, globalRank } from '../modules/leaderboard';
-import { validatePreCheckout, fulfillPayment, sendStarsInvoice } from '../modules/payments';
+import { validatePreCheckout, fulfillPayment, refundFailedPayment, RefundNeededError, sendStarsInvoice } from '../modules/payments';
 import { RoundEngine, UserError } from './rounds/engine';
 import { telegramTransport } from './rounds/telegram';
 import { CHAT_GAMES, type ChatGame } from './games';
@@ -27,7 +27,7 @@ import { isKnownWord, soztopPool, starterWord } from '../modules/wordbank';
 import { rewardPlayer } from '../modules/gameResults';
 import { HELP_TEXT, START_TEXT, BOT_COMMANDS } from './texts';
 import { registerAdmin } from './admin';
-import { listForUser, startAttempt, TournamentError } from '../modules/tournaments';
+import { attemptSeed, listForUser, startAttempt, TournamentError } from '../modules/tournaments';
 import { seeded } from '../content/random';
 
 /** So'z o'yinlarida bitta o'yindan bir kishiga eng ko'p ball */
@@ -406,7 +406,7 @@ export function createBot() {
       const t = await startAttempt(tid, ctx.from!.id);
       const game = CHAT_GAMES.find((g) => g.slug === t.gameSlug);
       if (!game) return void ctx.reply("Bu turnir o'yini topilmadi.");
-      const [spec, tm] = await Promise.all([game.build({ chatId, arg: '', rnd: seeded(t.seed) }), getSetting('timing')]);
+      const [spec, tm] = await Promise.all([game.build({ chatId, arg: '', rnd: seeded(attemptSeed(t.seed, t.attempt)) }), getSetting('timing')]);
       const left = t.allowed - t.attempt;
       await ctx.reply(`🏆 <b>${esc(t.title)}</b>\n${t.attempt}-urinish${t.maxAttempts > 1 ? ` (jami ${t.maxAttempts} tagacha)` : ''} — eng yaxshi natijangiz jadvalga yoziladi.` +
         (left > 0 ? `\nYana ${left} ta urinishingiz bor.` : t.entryFeeStars > 0 && t.allowed < t.maxAttempts ? `\nYana urinish kerak bo'lsa — ${t.entryFeeStars} ⭐.` : ''), { parse_mode: 'HTML' });
@@ -541,7 +541,23 @@ export function createBot() {
     await ctx.answerPreCheckoutQuery(!err, err ? { error_message: err } : undefined);
   });
   bot.on('message:successful_payment', async (ctx) => {
-    const res = await fulfillPayment(ctx.from.id, ctx.message.successful_payment);
+    const sp = ctx.message.successful_payment;
+    let res: Awaited<ReturnType<typeof fulfillPayment>>;
+    try {
+      res = await fulfillPayment(ctx.from.id, sp);
+    } catch (e) {
+      // mahsulot berilmadi — foydalanuvchi pulsiz qolmasin: Stars darhol qaytariladi
+      console.error('[payment] fulfill failed, refunding', sp.telegram_payment_charge_id, (e as Error).message);
+      try {
+        await refundFailedPayment(ctx.api, ctx.from.id, sp);
+        const why = e instanceof RefundNeededError ? ` (${e.message})` : '';
+        await ctx.reply(`⚠️ To'lovni qayta ishlab bo'lmadi${why}. ${sp.total_amount} ⭐ hisobingizga qaytarildi.`);
+      } catch (re) {
+        console.error('[payment] refund failed', sp.telegram_payment_charge_id, (re as Error).message);
+        await ctx.reply(`⚠️ To'lovda muammo bo'ldi. Iltimos, @${SUPPORT_USERNAME} ga yozing (to'lov kodi: ${sp.telegram_payment_charge_id}).`).catch(() => {});
+      }
+      return;
+    }
     if (res.duplicate || !res.product) return;
     if ('license' in res && res.license) {
       const l = res.license;
@@ -595,6 +611,14 @@ export function createBot() {
         await ctx.reply(`Salom! 👋 Men guruhingizda viktorina va o'yinlar o'tkazaman.\nBoshlash: /quiz, /bayroq, /soztop, /zanjir, /shaxmat, /shashka, /billiard\nSo'z o'yinlari uchun meni guruhda <b>admin</b> qiling — shunda javoblaringizni o'qiy olaman.\nGuruhingiz endi <b>Guruhlar ligasi</b>da qatnashadi 🏆${paid}`, { parse_mode: 'HTML' }).catch(() => {});
       }
     }
+  });
+
+  // Oddiy guruh supergroup'ga aylanganda chat ID o'zgaradi: litsenziya, bepul belgisi va to'lov muddati yangi ID'ga ko'chiriladi
+  bot.on(['message:migrate_to_chat_id', 'message:migrate_from_chat_id'], async (ctx) => {
+    const m = ctx.message;
+    const [from, to] = m.migrate_to_chat_id ? [ctx.chat.id, m.migrate_to_chat_id] : [m.migrate_from_chat_id!, ctx.chat.id];
+    knownGroups.delete(to);
+    await migrateGroup(from, to, 'title' in ctx.chat ? ctx.chat.title : undefined).catch((e) => console.error('[migrate]', from, to, e));
   });
 
   // Guruhdagi matnli javoblar (so'z o'yini)

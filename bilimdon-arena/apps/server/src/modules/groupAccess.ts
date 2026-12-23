@@ -84,6 +84,31 @@ export async function setGroupFree(chatId: number, isFree: boolean, title = 'Gur
   invalidateGroupAccess(chatId);
 }
 
+/**
+ * Guruh supergroup'ga aylandi (eski ID → yangi ID): bepul belgisi, to'lov muddati, sinov boshlanishi va litsenziya ko'chiriladi.
+ * Ikki marta chaqirilsa ham xavfsiz (Telegram ikkala chatga ham xabar yuboradi).
+ */
+export async function migrateGroup(fromId: number, toId: number, title?: string) {
+  if (fromId === toId) return;
+  await db.transaction(async (tx) => {
+    const old = await tx.query.groups.findFirst({ where: eq(schema.groups.id, fromId) });
+    if (!old) return;
+    const cur = await tx.query.groups.findFirst({ where: eq(schema.groups.id, toId) });
+    const createdAt = cur && cur.createdAt < old.createdAt ? cur.createdAt : old.createdAt;
+    const paidUntil = [old.paidUntil, cur?.paidUntil].filter(Boolean).sort((a, b) => b!.getTime() - a!.getTime())[0] ?? null;
+    const row = {
+      title: title ?? cur?.title ?? old.title, username: cur?.username ?? old.username, isActive: true,
+      isFree: old.isFree || !!cur?.isFree, paidUntil, addedBy: cur?.addedBy ?? old.addedBy, createdAt, settings: old.settings,
+    };
+    await tx.insert(schema.groups).values({ id: toId, ...row }).onConflictDoUpdate({ target: schema.groups.id, set: row });
+    await tx.update(schema.groups).set({ isActive: false }).where(eq(schema.groups.id, fromId));
+    const newHasLicense = await tx.query.groupLicenses.findFirst({ where: eq(schema.groupLicenses.groupId, toId) });
+    if (!newHasLicense) await tx.update(schema.groupLicenses).set({ groupId: toId }).where(eq(schema.groupLicenses.groupId, fromId));
+  });
+  invalidateGroupAccess(fromId);
+  invalidateGroupAccess(toId);
+}
+
 /** Admin: guruhga `days` kun qo'shadi */
 export async function extendGroup(chatId: number, days: number) {
   const [g] = await db.update(schema.groups).set({
@@ -148,7 +173,12 @@ async function licenseFor(ownerId: number, opts: { licenseId?: number; groupId?:
     const [l] = await db.insert(schema.groupLicenses).values({ ownerId, groupId: opts.groupId, plan }).returning();
     return l!;
   }
-  // guruhsiz: to'lanmagan qoralamani qayta ishlatamiz (ko'p bosilsa ko'p qator yaratilmasin)
+  // guruhsiz: guruhga hali ulanmagan FAOL litsenziya bo'lsa — o'sha (qayta bosish ikkinchi litsenziya ochib, ikki marta yechmasin)
+  const unbound = await db.select().from(schema.groupLicenses)
+    .where(and(eq(schema.groupLicenses.ownerId, ownerId), isNull(schema.groupLicenses.groupId))).orderBy(desc(schema.groupLicenses.id));
+  const activeUnbound = unbound.find((x) => licenseState(x).active);
+  if (activeUnbound) return activeUnbound;
+  // to'lanmagan qoralamani qayta ishlatamiz (ko'p bosilsa ko'p qator yaratilmasin)
   const draft = await db.query.groupLicenses.findFirst({
     where: and(eq(schema.groupLicenses.ownerId, ownerId), isNull(schema.groupLicenses.groupId), isNull(schema.groupLicenses.paidUntil), isNull(schema.groupLicenses.paidDay)),
   });
@@ -161,7 +191,12 @@ async function licenseFor(ownerId: number, opts: { licenseId?: number; groupId?:
 export async function createLicenseInvoiceLink(api: Api, ownerId: number, opts: { licenseId?: number; groupId?: number }) {
   const { monthlyStars } = await getSetting('groupAccess');
   const l = await licenseFor(ownerId, opts, 'stars');
-  if (l.plan === 'coins' && licenseState(l).active && l.autoRenew) fail("Bu litsenziya tanga bilan to'lanyapti. Avval kunlik yechishni to'xtating.");
+  const st = licenseState(l);
+  if (l.plan === 'coins' && st.active && l.autoRenew) fail("Bu litsenziya tanga bilan to'lanyapti. Avval kunlik yechishni to'xtating.");
+  // faol Stars obunasi Telegram tomonidan har oy o'zi yangilanadi — ikkinchi obuna ochilsa ikki marta yechiladi
+  if (l.plan === 'stars' && st.active) {
+    fail(`Stars obunasi allaqachon faol (${fmtDate(st.until!)} gacha) va har oy avtomatik yangilanadi.${l.groupId ? '' : " Avval uni «Guruhga qo'shish» tugmasi bilan guruhingizga ulang."}`);
+  }
   return api.createInvoiceLink(
     'Botni guruhingizda ishlatish', "Barcha o'yinlar guruhingizda 30 kun. Har oy avtomatik yangilanadi, istalgan vaqtda bekor qilasiz.",
     `${LICENSE_SKU}:${ownerId}:${l.id}`, '', 'XTR', [{ label: '30 kun', amount: monthlyStars }], { subscription_period: 2592000 },
@@ -244,20 +279,37 @@ export async function unbindLicense(ownerId: number, licenseId: number) {
  * Har kuni 00:00 (Toshkent): tanga rejasidagi litsenziyalardan kunlik to'lov yechiladi.
  * Faqat kecha to'langanlar yangilanadi (uzoq to'lanmaganlar o'z-o'zidan yoqilmaydi). Idempotent.
  */
+/** Kunlik yechish o'tkazib yuborilsa (server o'chiq bo'lgan kunlar) shu muddatgacha qayta tiklanadi */
+const MISSED_DAYS = 3;
+/** "to'xtatildi" xabari bir kunda bir marta (qayta urinishlarda takrorlanmasin) */
+const stopNotified = new Set<string>();
+
 export async function chargeDailyLicenses(api?: Api, now = new Date()) {
   const today = dailyKey(now);
   const yesterday = dailyKey(new Date(now.getTime() - 86400_000));
+  const oldest = dailyKey(new Date(now.getTime() - MISSED_DAYS * 86400_000));
   const { dailyCoins } = await getSetting('groupAccess');
+  // kecha (yoki server o'chiq bo'lgan so'nggi kunlarda) to'langan, bugun hali yechilmaganlar
   const due = await db.select({ l: schema.groupLicenses, title: schema.groups.title }).from(schema.groupLicenses)
     .leftJoin(schema.groups, eq(schema.groups.id, schema.groupLicenses.groupId))
-    .where(and(eq(schema.groupLicenses.plan, 'coins'), eq(schema.groupLicenses.paidDay, yesterday)));
-  let charged = 0, stopped = 0;
+    .where(and(eq(schema.groupLicenses.plan, 'coins'), sql`${schema.groupLicenses.paidDay} >= ${oldest} and ${schema.groupLicenses.paidDay} < ${today}`));
+  let charged = 0, stopped = 0, errors = 0;
+  const notifyOnce = async (l: License, fn: () => Promise<unknown>) => {
+    const k = `${l.id}:${today}`;
+    if (stopNotified.has(k)) return;
+    if (stopNotified.size > 50_000) stopNotified.clear();
+    stopNotified.add(k);
+    await fn();
+  };
   for (const { l, title } of due) {
     const where = title ? `«${title}» guruhida` : 'guruhingizda';
     if (l.groupId) invalidateGroupAccess(l.groupId);
     if (!l.autoRenew) {
-      stopped++;
-      await api?.sendMessage(l.ownerId, `⏹ ${where} bot to'xtatildi (kunlik to'lov o'chirilgan edi). Qayta yoqish: /guruhim`).catch(() => {});
+      // to'xtatilgan: xabar faqat to'xtagan kuni (kecha oxirgi to'langan kun bo'lsa)
+      if (l.paidDay === yesterday) {
+        stopped++;
+        await notifyOnce(l, () => api?.sendMessage(l.ownerId, `⏹ ${where} bot to'xtatildi (kunlik to'lov o'chirilgan). Qayta yoqish: /guruhim`).catch(() => {}) ?? Promise.resolve());
+      }
       continue;
     }
     try {
@@ -265,14 +317,18 @@ export async function chargeDailyLicenses(api?: Api, now = new Date()) {
       await db.update(schema.groupLicenses).set({ paidDay: today }).where(eq(schema.groupLicenses.id, l.id));
       charged++;
     } catch (e) {
-      if (!(e instanceof InsufficientCoinsError)) { console.error('[license charge]', l.id, e); continue; }
+      if (!(e instanceof InsufficientCoinsError)) { errors++; console.error('[license charge]', l.id, e); continue; }
       stopped++;
-      await api?.sendMessage(l.ownerId,
-        `⚠️ Tanga yetmadi: ${where} botni ishlatish uchun kuniga ${dailyCoins} tanga kerak. Bot shu guruhda to'xtatildi.\nTanga yig'ing yoki Stars bilan to'lang: /guruhim`).catch(() => {});
-      if (l.groupId) await api?.sendMessage(l.groupId, "🔒 Bot to'xtatildi: guruh egasining hisobida tanga tugadi. Egasi /guruhim orqali qayta yoqishi mumkin.").catch(() => {});
+      // tanga yetmadi: avtomatik yechish o'chiriladi — egasi tanga yig'ib /guruhim orqali qayta yoqadi
+      await db.update(schema.groupLicenses).set({ autoRenew: false }).where(eq(schema.groupLicenses.id, l.id));
+      await notifyOnce(l, async () => {
+        await api?.sendMessage(l.ownerId,
+          `⚠️ Tanga yetmadi: ${where} botni ishlatish uchun kuniga ${dailyCoins} tanga kerak. Bot shu guruhda to'xtatildi.\nTanga yig'ing yoki Stars bilan to'lang: /guruhim`).catch(() => {});
+        if (l.groupId) await api?.sendMessage(l.groupId, "🔒 Bot to'xtatildi: guruh egasining hisobida tanga tugadi. Egasi /guruhim orqali qayta yoqishi mumkin.").catch(() => {});
+      });
     }
   }
-  return { charged, stopped };
+  return { charged, stopped, errors };
 }
 
 /** Har daqiqada chaqiriladi: kun almashganda (va server ishga tushganda) bir marta yechadi */
@@ -283,7 +339,9 @@ export async function dailyLicenseTick(api?: Api) {
   lastChargeDay = today;
   try {
     const r = await chargeDailyLicenses(api);
-    if (r.charged || r.stopped) console.log(`[license] ${today}: yechildi ${r.charged}, to'xtatildi ${r.stopped}`);
+    if (r.charged || r.stopped || r.errors) console.log(`[license] ${today}: yechildi ${r.charged}, to'xtatildi ${r.stopped}, xato ${r.errors}`);
+    // vaqtinchalik xato bo'lgan litsenziyalar keyingi tekshiruvda qayta urinib ko'riladi (yechish idempotent)
+    if (r.errors) lastChargeDay = '';
   } catch (e) {
     lastChargeDay = ''; // keyingi daqiqada qayta urinadi
     throw e;

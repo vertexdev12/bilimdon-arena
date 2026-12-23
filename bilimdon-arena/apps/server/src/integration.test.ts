@@ -364,14 +364,20 @@ describe('guruh litsenziyasi, vazifalar', () => {
         .where(sql`${schema.coinTransactions.idempotencyKey} like 'glic:%' and ${schema.coinTransactions.idempotencyKey} not like '%:old%'`);
     };
     await toYesterday();
-    expect(await ga.chargeDailyLicenses()).toEqual({ charged: 1, stopped: 0 });
+    expect(await ga.chargeDailyLicenses()).toEqual({ charged: 1, stopped: 0, errors: 0 });
     expect((await m.users.getUser(901))!.coins).toBe(50);
-    expect(await ga.chargeDailyLicenses()).toEqual({ charged: 0, stopped: 0 }); // idempotent
-    // keyingi kun: tanga yetmaydi → to'xtaydi
+    expect(await ga.chargeDailyLicenses()).toEqual({ charged: 0, stopped: 0, errors: 0 }); // idempotent
+    // keyingi kun: tanga yetmaydi → to'xtaydi va avtomatik yechish o'chadi
     await toYesterday();
-    expect(await ga.chargeDailyLicenses()).toEqual({ charged: 0, stopped: 1 });
+    expect(await ga.chargeDailyLicenses()).toEqual({ charged: 0, stopped: 1, errors: 0 });
     expect((await m.users.getUser(901))!.coins).toBe(50);
     expect((await ga.groupAccess(-100901)).ok).toBe(false);
+    expect((await ga.getLicense(l.id))!.autoRenew).toBe(false);
+    // qayta urinishda yana yechilmaydi (tanga qo'shilsa ham — egasi o'zi qayta yoqadi)
+    await m.coins.changeCoins({ userId: 901, amount: 500, reason: 'test' });
+    expect((await ga.chargeDailyLicenses()).charged).toBe(0);
+    expect((await m.users.getUser(901))!.coins).toBe(550);
+    await m.coins.changeCoins({ userId: 901, amount: -500, reason: 'test' });
     await expect(ga.activateCoinsPlan(901, { licenseId: l.id })).rejects.toThrow(/yetarli/);
     await settings.setSetting('groupAccess', { enabled: false });
   });
@@ -400,6 +406,68 @@ describe('guruh litsenziyasi, vazifalar', () => {
     expect((await ga.bindLicense(903, -100903, v!.id))?.groupId).toBe(-100903);
     expect(await ga.groupAccess(-100903)).toMatchObject({ ok: true, plan: 'stars' });
     await settings.setSetting('groupAccess', { enabled: false });
+  });
+
+  it('review fixes: no double billing, missed-day charge, supergroup migration, per-attempt questions, refund on closed tournament', async () => {
+    const ga = await import('./modules/groupAccess');
+    const settings = await import('./modules/settings');
+    const t = await import('./modules/tournaments');
+    const { dailyKey } = await import('@bilimdon/shared');
+    const { eq } = await import('drizzle-orm');
+    const { db, schema } = m.db;
+    await settings.setSetting('groupAccess', { enabled: true, monthlyStars: 100, dailyCoins: 100, trialDays: 0 });
+    await m.users.upsertUser({ id: 910, first_name: 'Ikki' });
+    await m.coins.changeCoins({ userId: 910, amount: 1000, reason: 'test' });
+
+    // tanga rejasi: qayta bosish ikkinchi litsenziya ochmaydi va qayta yechmaydi
+    const a = await ga.activateCoinsPlan(910, {});
+    const b = await ga.activateCoinsPlan(910, {});
+    expect(b.id).toBe(a.id);
+    expect((await m.users.getUser(910))!.coins).toBe(900);
+
+    // faol Stars obunasiga ikkinchi obuna ochilmaydi
+    await m.users.upsertUser({ id: 911, first_name: 'Stars2' });
+    const fakeApi = { createInvoiceLink: async () => 'https://t.me/$inv' } as never;
+    await ga.createLicenseInvoiceLink(fakeApi, 911, {});
+    const [draft] = await db.select().from(schema.groupLicenses).where(eq(schema.groupLicenses.ownerId, 911));
+    await ga.fulfillLicensePurchase(draft!.id);
+    await expect(ga.createLicenseInvoiceLink(fakeApi, 911, {})).rejects.toThrow(/allaqachon faol/);
+    await expect(ga.createLicenseInvoiceLink(fakeApi, 911, { licenseId: draft!.id })).rejects.toThrow(/allaqachon faol/);
+
+    // server bir kun o'chiq bo'lgan: 2 kun oldin to'langan litsenziya ham bugun yechiladi
+    const twoDaysAgo = dailyKey(new Date(Date.now() - 2 * 86400_000));
+    await db.update(schema.groupLicenses).set({ paidDay: twoDaysAgo }).where(eq(schema.groupLicenses.id, a.id));
+    const r = await ga.chargeDailyLicenses();
+    expect(r.charged).toBeGreaterThanOrEqual(1);
+    expect((await ga.getLicense(a.id))!.paidDay).toBe(dailyKey());
+
+    // supergroup'ga o'tish: litsenziya va bepul belgisi yangi ID'ga ko'chadi
+    await db.insert(schema.groups).values([{ id: -910, title: 'Oddiy guruh', isFree: true }, { id: -100910, title: 'Yangi' }]);
+    expect((await ga.bindLicense(910, -910))?.id).toBe(a.id);
+    await ga.migrateGroup(-910, -100910, 'Super guruh');
+    await ga.migrateGroup(-910, -100910); // takror — xavfsiz
+    expect((await ga.getLicense(a.id))!.groupId).toBe(-100910);
+    expect(await ga.groupAccess(-100910)).toMatchObject({ ok: true, kind: 'free' });
+    expect((await db.query.groups.findFirst({ where: eq(schema.groups.id, -100910) }))!.title).toBe('Super guruh');
+    await settings.setSetting('groupAccess', { enabled: false });
+
+    // har urinish — boshqa savollar, lekin N-urinish hamma uchun bir xil
+    expect(t.attemptSeed(12345, 1)).toBe(12345);
+    expect(t.attemptSeed(12345, 2)).not.toBe(12345);
+    expect(t.attemptSeed(12345, 2)).toBe(t.attemptSeed(12345, 2));
+    expect(new Set([1, 2, 3, 4, 5].map((n) => t.attemptSeed(777, n))).size).toBe(5);
+
+    // bekor qilingan turnirga kechikkan to'lov: qatnashchi yozilmaydi, to'lov qaytarilishi kerak
+    const tour = await t.createTournament({ title: 'Bekor', gameSlug: 'quiz', entryFeeStars: 10, startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 3600_000), prizes: [] });
+    await t.cancelTournament(tour.id);
+    await expect(m.payments.fulfillPayment(910, { currency: 'XTR', total_amount: 10, invoice_payload: `tour_${tour.id}:910`, telegram_payment_charge_id: 'late_1' } as never))
+      .rejects.toBeInstanceOf(m.payments.RefundNeededError);
+    expect(await db.query.tournamentEntries.findFirst({ where: (e, { and, eq: q }) => and(q(e.tournamentId, tour.id), q(e.userId, 910)) })).toBeFalsy();
+    const refunded: string[] = [];
+    await m.payments.refundFailedPayment({ refundStarPayment: async (_u: number, ch: string) => { refunded.push(ch); } } as never, 910,
+      { currency: 'XTR', total_amount: 10, invoice_payload: `tour_${tour.id}:910`, telegram_payment_charge_id: 'late_1' } as never);
+    expect(refunded).toEqual(['late_1']);
+    expect((await db.query.payments.findFirst({ where: eq(schema.payments.telegramChargeId, 'late_1') }))!.status).toBe('refunded');
   });
 
   it('daily quests are claimed once after completion; channel tasks check membership', async () => {
