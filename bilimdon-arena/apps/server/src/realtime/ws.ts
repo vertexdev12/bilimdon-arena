@@ -3,9 +3,14 @@ import type { ClientMsg, ServerMsg } from '@bilimdon/shared';
 import { authenticate } from '../api/auth';
 import { rooms } from './rooms';
 
+type ExtendedClientMsg =
+  | ClientMsg
+  | { t: 'create_room'; gameSlug: string }
+  | { t: 'join_by_code'; code: string };
+
 export async function registerWs(app: FastifyInstance) {
   app.get('/ws', { websocket: true }, async (socket, req) => {
-    const send = (m: ServerMsg) => {
+    const send = (m: ServerMsg | Record<string, unknown>) => {
       if (socket.readyState === 1) {
         socket.send(JSON.stringify(m));
       }
@@ -52,7 +57,7 @@ export async function registerWs(app: FastifyInstance) {
         return send({ t: 'error', message: "Juda ko'p so'rov" });
       }
 
-      let msg: ClientMsg;
+      let msg: ExtendedClientMsg;
       try {
         msg = JSON.parse(raw.toString());
       } catch {
@@ -63,6 +68,13 @@ export async function registerWs(app: FastifyInstance) {
         switch (msg.t) {
           case 'ping':
             return send({ t: 'pong' });
+          case 'create_room': {
+            const created = await rooms.createCodeRoom(conn, msg.gameSlug);
+            return send({ t: 'room_created', ...created });
+          }
+          case 'join_by_code':
+            await rooms.joinByCode(conn, msg.code);
+            return;
           case 'join':
             await rooms.join(conn, msg.sessionId, msg.asSpectator);
             return;
