@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
+import { corsOptions } from './api/cors';
 import websocket from '@fastify/websocket';
 import { webhookCallback } from 'grammy';
 import { run, type RunnerHandle } from '@grammyjs/runner';
@@ -37,7 +38,7 @@ async function main() {
   await seedIfEmpty();
 
   const app = Fastify({ logger: { level: env.NODE_ENV === 'production' ? 'info' : 'debug' }, trustProxy: true });
-  await app.register(cors, { origin: env.corsOrigins, credentials: false });
+  await app.register(cors, corsOptions(env.corsOrigins));
   await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
   app.setErrorHandler((err: Error & { statusCode?: number; issues?: unknown }, _req, reply) => {
     const code = err.statusCode ?? (err.name === 'ZodError' ? 400 : 500);

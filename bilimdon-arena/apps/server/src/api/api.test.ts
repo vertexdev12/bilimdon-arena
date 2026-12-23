@@ -19,6 +19,8 @@ beforeAll(async () => {
   await runMigrations();
   await seedIfEmpty();
   app = Fastify();
+  const { corsOptions } = await import('./cors');
+  await app.register((await import('@fastify/cors')).default, corsOptions(['https://mini.app']));
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
     reply.status(err.statusCode ?? (err.name === 'ZodError' ? 400 : 500)).send({ error: err.message });
   });
@@ -26,6 +28,13 @@ beforeAll(async () => {
 }, 30_000);
 
 describe('API', () => {
+  it('CORS lets the Mini App send PUT/PATCH/DELETE (admin panel saves)', async () => {
+    for (const method of ['PUT', 'PATCH', 'DELETE']) {
+      const r = await app.inject({ method: 'OPTIONS', url: '/api/admin/settings/timing', headers: { origin: 'https://mini.app', 'access-control-request-method': method, 'access-control-request-headers': 'authorization,content-type' } });
+      expect(r.headers['access-control-allow-methods']).toContain(method);
+    }
+  });
+
   it("o'yinlar ro'yxatida faqat ishlaydigan o'yinlar", async () => {
     const res = await app.inject({ url: '/api/games' });
     const slugs = (res.json() as { slug: string }[]).map((g) => g.slug);

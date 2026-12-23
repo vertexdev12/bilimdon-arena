@@ -327,10 +327,16 @@ export function createBot() {
   });
   /** Bot admini: guruhga bepul kirish berish (/tekin) yoki olib qo'yish (/tekin off) */
   bot.command('tekin', async (ctx) => {
-    if (!ctx.from || !isAdmin(ctx.from.id) || !isGroup(ctx) || !ctx.chat) return;
+    if (!ctx.from || !ctx.chat) return;
+    if (!isGroup(ctx)) return void ctx.reply("Bu buyruqni bepul qilmoqchi bo'lgan <b>guruhning o'zida</b> yozing. Yoki Mini App → Admin panel → Guruhlar bo'limidan «Bepul» tugmasini bosing.", { parse_mode: 'HTML' });
+    // anonim admin: Telegram foydalanuvchi o'rniga guruhning o'zini (GroupAnonymousBot) yuboradi
+    if (ctx.from.id === 1087968824 || ctx.message?.sender_chat) {
+      return void ctx.reply("⚠️ Siz guruhda <b>anonim admin</b> sifatida yozyapsiz — bot sizni taniy olmaydi.\nGuruh sozlamalari → Administratorlar → o'zingiz → «Anonim qolish»ni o'chiring va /tekin ni qayta yozing. Yoki Mini App → Admin panel → Guruhlar → «Bepul».", { parse_mode: 'HTML' });
+    }
+    if (!isAdmin(ctx.from.id)) return void ctx.reply(`Bu buyruq faqat bot egasi uchun. (Sizning ID: <code>${ctx.from.id}</code> — bot egasi bo'lsangiz, shu raqamni Railway'dagi ADMIN_IDS ga yozing.)`, { parse_mode: 'HTML' });
     const off = ctx.match.trim() === 'off';
     await setGroupFree(ctx.chat.id, !off, 'title' in ctx.chat ? ctx.chat.title ?? 'Guruh' : 'Guruh');
-    await ctx.reply(off ? "Bepul kirish olib qo'yildi." : "✅ Bu guruh endi bepul — obuna talab qilinmaydi.");
+    await ctx.reply(off ? "Bepul kirish olib qo'yildi — endi bu guruh ham to'lov rejimida." : "✅ Bu guruh endi <b>cheksiz bepul</b> — to'lov va sinov muddati talab qilinmaydi. Bekor qilish: /tekin off", { parse_mode: 'HTML' });
   });
 
   bot.callbackQuery('sub:check', async (ctx) => {

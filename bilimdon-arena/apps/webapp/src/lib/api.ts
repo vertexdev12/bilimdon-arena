@@ -21,7 +21,7 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
     method: opts.method ?? 'GET',
     headers: { Authorization: `tma ${auth}`, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
+  }).catch(() => { throw new ApiError("Serverga ulanib bo'lmadi. Internetni tekshirib, qayta urinib ko'ring.", 0); });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError((data as { error?: string }).error ?? 'Tarmoq xatosi', res.status);
   return data as T;
