@@ -12,7 +12,23 @@ import { cancelStaleSessions } from './modules/sessions';
 import { finishEnded } from './modules/tournaments';
 import { tgApi } from './modules/telegramApi';
 import { createBot, setBotCommands } from './bot/bot';
-import { notifyMatchStarted } from './modules/invites';
+import { notifyMatchStarted, notifyPlayerJoined } from './modules/invites';
+
+/** Xatolar logida bot tokeni ko'rinmasin (grammy xato matniga so'rov URL'ini qo'shadi) */
+const redact = (e: unknown) => String((e as Error)?.stack ?? e).replace(/bot\d+:[A-Za-z0-9_-]+/g, 'bot<TOKEN>');
+
+/** Ishga tushishda Telegram'ga ulanish bir zum uzilsa (ETIMEDOUT) server yiqilmasin — qayta urinamiz */
+async function tgRetry<T>(fn: () => Promise<T>, what: string, attempts = 6): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (i >= attempts) throw e;
+      console.warn(`[telegram] ${what} muvaffaqiyatsiz (${i}/${attempts}), ${i * 2} soniyadan keyin qayta: ${redact((e as Error).message)}`);
+      await new Promise((r) => setTimeout(r, i * 2000));
+    }
+  }
+}
 
 async function main() {
   await runMigrations();
@@ -35,25 +51,26 @@ async function main() {
     const bot = createBot();
     if (env.BOT_MODE === 'webhook') {
       app.post('/telegram/webhook', webhookCallback(bot, 'fastify', { secretToken: env.WEBHOOK_SECRET }));
-      await bot.api.setWebhook(`${env.PUBLIC_API_URL}/telegram/webhook`, {
+      await tgRetry(() => bot.api.setWebhook(`${env.PUBLIC_API_URL}/telegram/webhook`, {
         secret_token: env.WEBHOOK_SECRET,
         allowed_updates: ['message', 'callback_query', 'pre_checkout_query', 'my_chat_member'],
-      });
+      }), 'setWebhook');
     } else {
-      await bot.api.deleteWebhook();
+      await tgRetry(() => bot.api.deleteWebhook(), 'deleteWebhook');
       // Deploy paytida eski nusxa hali ishlayotgan bo'lsa Telegram 409 qaytaradi — yiqilmasdan kutib qayta ulanamiz
       const startPolling = (): void => {
         bot.start({ allowed_updates: ['message', 'callback_query', 'pre_checkout_query', 'my_chat_member'], onStart: (me) => app.log.info(`🤖 @${me.username} polling rejimida`) })
           .catch((e: { error_code?: number }) => {
-            if (e?.error_code !== 409) app.log.error(e, 'bot polling');
+            if (e?.error_code !== 409) app.log.error(`bot polling: ${redact(e)}`);
             else app.log.warn('Boshqa bot nusxasi hali ishlayapti (409) — 5 soniyadan keyin qayta ulanamiz');
             setTimeout(startPolling, 5000);
           });
       };
       startPolling();
     }
-    await setBotCommands(bot).catch((e) => app.log.warn(e, 'setMyCommands'));
+    await setBotCommands(bot).catch((e) => app.log.warn(`setMyCommands: ${redact(e)}`));
     rooms.onMatchStarted = (info) => notifyMatchStarted(bot.api, info);
+    rooms.onPlayerJoined = (info) => notifyPlayerJoined(bot.api, info);
   } else {
     app.log.warn('BOT_TOKEN yo\'q — bot o\'chirilgan, faqat API/WS ishlaydi (dev)');
   }
@@ -66,6 +83,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(e);
+  console.error(redact(e));
   process.exit(1);
 });

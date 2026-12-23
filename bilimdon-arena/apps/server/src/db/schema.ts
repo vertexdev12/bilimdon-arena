@@ -66,6 +66,15 @@ export const mandatoryChannels = pgTable('mandatory_channels', {
 });
 
 /** kalit-qiymat sozlamalar: subscription, economy, sponsors ... */
+/** Admin qo'shgan so'zlar: 'krokodil' — So'z top uchun, 'zanjir' — So'z zanjiri lug'atiga qo'shimcha */
+export const gameWords = pgTable('game_words', {
+  id: serial('id').primaryKey(),
+  game: text('game').notNull(),
+  word: text('word').notNull(),
+  addedBy: tgId('added_by'),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex('game_words_uq').on(t.game, t.word)]);
+
 export const appSettings = pgTable('app_settings', {
   key: text('key').primaryKey(),
   value: jsonb('value').notNull(),

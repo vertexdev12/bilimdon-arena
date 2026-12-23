@@ -86,6 +86,9 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
         s.coins -= price; s.owned.push(id); save(s);
         return { coins: s.coins };
       }
+      case '/api/admin/words':
+        if (opts.method && opts.method !== 'GET') throw new Error("Demo rejimda o'zgarishlar saqlanmaydi");
+        return path.includes('zanjir') ? { game: 'zanjir', builtIn: 30334, words: [] } : { game: 'soztop', builtIn: 1006, words: [{ id: 2, word: 'kosmik kema' }, { id: 1, word: 'samovar' }] };
       case '/api/tournaments':
         return { tournaments: demoTournaments() };
       case '/api/admin/tournaments':
@@ -128,7 +131,7 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
       case '/api/admin/settings':
         return { economy: { dailyCoinCap: 500, referralRewardCoins: 100, premiumMonthlyStars: 150 },
           subscription: { enabled: false, checkInGroups: false, exemptTelegramPremium: false, exemptAppPremium: true }, channels: [],
-          timing: { answerSec: { quiz: 3, bayroq: 3, matematika: 3, soz: 3, maqol: 3, emoji: 3, ugc: 3 }, pauseSec: 3, voteSec: 12 } };
+          timing: { answerSec: { quiz: 3, bayroq: 3, matematika: 3, soz: 3, maqol: 3, emoji: 3, ugc: 3 }, pauseSec: 3, voteSec: 12, soztopSec: 120, zanjirTurnSec: 20, zanjirJoinSec: 40 } };
       case '/api/payments/invoice': throw new Error("Stars to'lovi faqat Telegram ichida ishlaydi");
       case '/api/sessions': throw new Error("Onlayn duel uchun backend kerak. Demo'da bot bilan o'ynang.");
       default:

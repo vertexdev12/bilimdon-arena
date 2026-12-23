@@ -37,6 +37,8 @@ export class RoomManager {
   private online = new Map<number, number>(); // userId -> ochiq ulanishlar soni
   /** Ikkinchi o'yinchi qo'shilib o'yin boshlanganda (bot xabarnomasi index.ts da ulanadi) */
   onMatchStarted: (info: MatchStartedInfo) => Promise<void> = async () => {};
+  /** o'yinchi o'rindiqqa o'tirganda (raqib hali kutilayotgan bo'lsa) — botdan shaxsiy xabar uchun */
+  onPlayerJoined: (info: { sessionId: string; gameSlug: string; userId: number }) => Promise<void> = async () => {};
 
   onlineCount() { return this.online.size; }
   onlineUserIds() { return [...this.online.keys()]; }
@@ -98,6 +100,7 @@ export class RoomManager {
         const seat = room.players.length;
         room.players.push({ userId: conn.userId, seat, name: conn.name });
         await db.insert(schema.sessionPlayers).values({ sessionId: room.id, userId: conn.userId, seat }).onConflictDoNothing();
+        if (room.players.length < rt.seats) void this.onPlayerJoined({ sessionId: room.id, gameSlug: room.gameSlug, userId: conn.userId }).catch(() => {});
         if (room.players.length === rt.seats) {
           const now = Date.now();
           room.status = 'active';

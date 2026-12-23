@@ -2,6 +2,8 @@ export * from './games/registry';
 export * from './games/xo';
 export * from './games/wordle';
 export * from './games/bolta';
+export * from './games/draughts';
+export * from './games/billiard';
 export * from './protocol';
 export * from './scoring';
 export * from './referral';

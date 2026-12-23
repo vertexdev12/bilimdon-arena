@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type ShopItem, type StarsProduct } from '../lib/api';
 import { haptic, tg } from '../lib/telegram';
+import { Coin } from '../components/Coin';
 
 interface ShopData { coins: number; items: ShopItem[]; owned: { itemId: string }[]; starsProducts: StarsProduct[] }
 const SECTIONS: { cat: string; title: string; note?: string }[] = [
@@ -34,8 +35,13 @@ export function Shop({ onCoins }: { onCoins: (c: number) => void }) {
 
   return (
     <div className="screen">
-      <h1 className="page-title">Do'kon</h1>
-      <p className="balance"><b>{data.coins}</b> tanga</p>
+      <div className="shop-head">
+        <div>
+          <h1 className="page-title">Do'kon</h1>
+          <p className="balance"><Coin size={28} /><b>{data.coins.toLocaleString('uz')}</b> tanga</p>
+        </div>
+        <Coin size={104} label="Bilimdon tangasi" />
+      </div>
       {msg && <p className="toast" role="status">{msg}</p>}
 
       {premium && (
@@ -54,8 +60,11 @@ export function Shop({ onCoins }: { onCoins: (c: number) => void }) {
       <section>
         <h3>Tanga to'plamlari</h3>
         <div className="packs">
-          {data.starsProducts.filter((p) => p.sku.startsWith('coins_')).map((p) => (
-            <button key={p.sku} className="pack" onClick={() => payStars(p)}><b>{p.title}</b><span>{p.stars} ⭐</span></button>
+          {data.starsProducts.filter((p) => p.sku.startsWith('coins_')).map((p, i) => (
+            <button key={p.sku} className="pack" onClick={() => payStars(p)}>
+              <span className="stack" aria-hidden>{Array.from({ length: Math.min(3, 1 + i) }, (_, k) => <Coin key={k} size={34} />)}</span>
+              <b>{p.title}</b><span>{p.stars} ⭐</span>
+            </button>
           ))}
         </div>
       </section>

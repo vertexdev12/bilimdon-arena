@@ -1,6 +1,7 @@
 /** Admin panel API: statistika, foydalanuvchilar nazorati, Premium, tangalar, narxlar, sozlamalar. ADMIN_IDS orqali. */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { WORD_GAMES, addCustomWords, builtInCount, deleteCustomWord, listCustomWords } from '../modules/wordbank';
 import { asc, count, desc, eq, gt, ilike, or, sql } from 'drizzle-orm';
 import { isAdmin } from '../config/env';
 import { db, schema } from '../db/client';
@@ -35,6 +36,9 @@ const SETTINGS_SCHEMAS = {
     answerSec: z.object(Object.fromEntries(TIMED_GAMES.map((g) => [g, z.number().int().min(2).max(120)]))).partial(),
     pauseSec: z.number().int().min(1).max(30),
     voteSec: z.number().int().min(3).max(60),
+    soztopSec: z.number().int().min(30).max(600),
+    zanjirTurnSec: z.number().int().min(5).max(120),
+    zanjirJoinSec: z.number().int().min(10).max(180),
   }).partial(),
 } as const;
 
@@ -154,6 +158,23 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     }
     if (key !== 'subscription' && key !== 'economy') throw bad("Noma'lum kalit", 404);
     return setSetting(key, SETTINGS_SCHEMAS[key].parse(req.body));
+  });
+
+  // ───────── O'yin so'zlari (So'z top / So'z zanjiri) ─────────
+  app.get('/api/admin/words', async (req) => {
+    await requireAdmin(req);
+    const game = z.enum(WORD_GAMES).parse((req.query as { game?: string }).game);
+    return { game, builtIn: builtInCount(game), words: await listCustomWords(game) };
+  });
+  app.post('/api/admin/words', async (req) => {
+    const admin = await requireAdmin(req);
+    const b = z.object({ game: z.enum(WORD_GAMES), words: z.array(z.string().max(60)).min(1).max(2000) }).parse(req.body);
+    return addCustomWords(b.game, b.words, admin.user.id);
+  });
+  app.delete('/api/admin/words/:id', async (req) => {
+    await requireAdmin(req);
+    await deleteCustomWord(Number((req.params as { id: string }).id));
+    return { ok: true };
   });
 
   // ───────── Majburiy obuna kanallari ─────────

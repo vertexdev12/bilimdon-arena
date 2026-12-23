@@ -3,6 +3,9 @@ import { useEffect, useState } from 'react';
 import { getGame } from '@bilimdon/shared';
 import { api, type Me, type Quest, type LbRow } from '../lib/api';
 import { Emblem } from '../components/Emblem';
+import { Coin } from '../components/Coin';
+
+const DUELS = ['shaxmat', 'shashka', 'billiard', 'xo'];
 import type { Overlay } from '../App';
 
 interface Live { online: number; sessions: { id: string; gameSlug: string; status: string }[] }
@@ -21,19 +24,35 @@ export function Home({ me, open, goTab }: { me: Me; open: (o: Overlay) => void; 
   }, []);
   const u = me.user;
   const nextLevelXp = (u.level) ** 2 * 100;
+  const waiting = (live?.sessions ?? []).filter((s) => s.status === 'waiting').slice(0, 6);
 
   return (
     <div className="screen">
-      <header className="profile">
-        <Emblem level={u.level} frame={u.frame} size={72} />
-        <div className="profile-main">
-          <h1>{u.firstName}{u.isPremium && <span className="vip" title="Premium">Bilimdon</span>}</h1>
-          <div className="xpbar" aria-label={`Tajriba ${u.xp} / ${nextLevelXp}`}><i style={{ width: `${Math.min(100, (u.xp / nextLevelXp) * 100)}%` }} /></div>
-          <p className="muted">{u.streakDays} kunlik seriya, shaxmat reytingi {u.ratingChess}</p>
-        </div>
-        <div className="coins" aria-label="Tangalar"><b>{u.coins}</b><small>tanga</small></div>
+      <header className="topbar">
+        <Emblem level={u.level} frame={u.frame} size={48} />
+        <span className="coin-pill" aria-label={`${u.coins} tanga`}><Coin size={30} />{u.coins.toLocaleString('uz')} <small>tanga</small></span>
+        <div className="xp-stat"><b>{u.xp}</b><small>ball</small></div>
       </header>
+      <h1 className="hello">{u.firstName}{u.isPremium && <span className="vip" title="Premium">Bilimdon</span>}</h1>
+      <div className="xpbar" aria-label={`Tajriba ${u.xp} / ${nextLevelXp}`}><i style={{ width: `${Math.min(100, (u.xp / nextLevelXp) * 100)}%` }} /></div>
+      <p className="muted">{u.level}-daraja · {u.streakDays} kunlik seriya</p>
       {u.isAdmin && <button className="btn ghost small" style={{ marginTop: 8 }} onClick={() => open({ kind: 'admin' })}>⚙️ Admin panel</button>}
+
+      <section>
+        <h3>Duellar <small className="muted">{live?.online ?? me.onlineNow} kishi onlayn</small></h3>
+        <div className="rail">
+          {waiting.map((s) => { const g = getGame(s.gameSlug); return (
+            <div key={s.id} className="match waiting">
+              <span className="big" aria-hidden>{g?.emoji}</span><b>{g?.title}</b><small>Raqib kutilmoqda</small>
+              <button className="btn" onClick={() => open({ kind: 'session', sessionId: s.id, gameSlug: s.gameSlug })}>Qo'shilish</button>
+            </div>); })}
+          {DUELS.map((slug) => { const g = getGame(slug)!; return (
+            <div key={slug} className="match">
+              <span className="big" aria-hidden>{g.emoji}</span><b>{g.title}</b><small>Do'stni chaqiring</small>
+              <button className="btn" onClick={() => open({ kind: 'duel', gameSlug: slug })}>Yangi duel</button>
+            </div>); })}
+        </div>
+      </section>
 
       <button className="daily" onClick={() => open({ kind: 'daily' })}>
         <div>
@@ -53,13 +72,6 @@ export function Home({ me, open, goTab }: { me: Me; open: (o: Overlay) => void; 
         </div>
       </button>
 
-      <section>
-        <h3>Tezkor duel</h3>
-        <div className="duel-row">
-          <button className="btn primary" onClick={() => open({ kind: 'duel', gameSlug: 'shaxmat' })}>♟️ Shaxmat</button>
-          <button className="btn primary" onClick={() => open({ kind: 'duel', gameSlug: 'xo' })}>❌ X-O</button>
-        </div>
-      </section>
 
       {!!quests.length && (
         <section>
@@ -76,10 +88,10 @@ export function Home({ me, open, goTab }: { me: Me; open: (o: Overlay) => void; 
       )}
 
       <section>
-        <h3>Jonli o'yinlar <small className="muted">{live?.online ?? me.onlineNow} kishi onlayn</small></h3>
-        {live?.sessions.length ? (
+        <h3>Jonli o'yinlar</h3>
+        {live?.sessions.some((s) => s.status !== 'waiting') ? (
           <ul className="list">
-            {live.sessions.map((s) => { const g = getGame(s.gameSlug); return (
+            {live.sessions.filter((s) => s.status !== 'waiting').map((s) => { const g = getGame(s.gameSlug); return (
               <li key={s.id} className="row">
                 <span className="emoji">{g?.emoji}</span>
                 <div className="grow">{g?.title}<div className="muted">{s.status === 'waiting' ? 'Raqib kutilmoqda' : 'Davom etmoqda'}</div></div>
@@ -88,16 +100,18 @@ export function Home({ me, open, goTab }: { me: Me; open: (o: Overlay) => void; 
                 </button>
               </li>); })}
           </ul>
-        ) : <p className="empty">Hozir jonli o'yin yo'q. Tezkor duelni boshlang — do'stlaringiz kuzatishi mumkin.</p>}
+        ) : <p className="empty">Hozir jonli o'yin yo'q. Duel boshlasangiz, do'stlaringiz kuzatishi mumkin.</p>}
       </section>
 
       <section className="leagues">
         <button className="league" onClick={() => goTab('groups')}>
+          <span className="trophy" aria-hidden>🏆</span>
           <h3>Guruhlar ligasi</h3>
           {league.length ? league.map((r) => <div key={r.id} className="lrow"><span>{r.rank}. {r.name}</span><b>{r.score}</b></div>)
             : <p className="muted">Bu hafta hali bo'sh</p>}
         </button>
         <div className="league">
+          <span className="trophy" aria-hidden>🤝</span>
           <h3>Do'stlar ligasi</h3>
           <p className="muted">{refs ? `${refs.qualified} / 5 do'st faollashgan` : '—'}</p>
           <p className="fine">Bonus do'stingiz 3 ta o'yinni oxirigacha o'ynab, jami 3 daqiqa o'ynaganidan keyin beriladi.</p>

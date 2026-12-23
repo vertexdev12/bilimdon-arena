@@ -1,13 +1,14 @@
 import { Bot, InlineKeyboard, type Context } from 'grammy';
 import { eq } from 'drizzle-orm';
-import { getGame, miniAppLink, parseStartParam } from '@bilimdon/shared';
+import { encodeStartParam, getGame, miniAppLink, parseStartParam } from '@bilimdon/shared';
+import { notifyPlayerJoined, sessionWebApp } from '../modules/invites';
 import { env, isAdmin } from '../config/env';
 import { db, schema } from '../db/client';
 import { upsertUser } from '../modules/users';
 import { registerReferral } from '../modules/referral';
 import { checkSubscription, addChannel, activeChannels, removeChannel, type SubscriptionResult } from '../modules/subscription';
 import { getSetting, setSetting } from '../modules/settings';
-import { createSession, setSessionMessage, openSessionForChat, cancelWaitingForChat } from '../modules/sessions';
+import { createSession, getSession, setSessionMessage, openSessionForChat, cancelWaitingForChat } from '../modules/sessions';
 import { setChatNotifier, esc } from '../modules/gameResults';
 import { top, groupAllTime, globalRank } from '../modules/leaderboard';
 import { validatePreCheckout, fulfillPayment, sendStarsInvoice } from '../modules/payments';
@@ -17,6 +18,10 @@ import { CHAT_GAMES, type ChatGame } from './games';
 import { quizGame } from './games/quiz';
 import { QuizVote } from './games/quizVote';
 import { rewardChatGame } from './games/rewards';
+import { SozTop } from './games/soztop';
+import { Zanjir } from './games/zanjir';
+import { isKnownWord, soztopPool, starterWord } from '../modules/wordbank';
+import { rewardPlayer } from '../modules/gameResults';
 import { HELP_TEXT, START_TEXT, BOT_COMMANDS } from './texts';
 import { listForUser, startAttempt, TournamentError } from '../modules/tournaments';
 import { seeded } from '../content/random';
@@ -63,6 +68,24 @@ export function createBot() {
 
   const transport = telegramTransport(bot.api);
   const engine = new RoundEngine({ transport, onFinish: rewardChatGame });
+  // So'z top va So'z zanjiri: guruhdagi navbatli o'yinlar (raundli dvigateldan tashqari)
+  const wordGameFinish = (slug: string) => async (chatId: number, scores: { userId: number; points: number }[], startedAt: number) => {
+    const groupId = chatId < 0 ? chatId : null;
+    if (groupId) await db.insert(schema.groups).values({ id: groupId, title: 'Guruh' }).onConflictDoNothing();
+    const durationSec = Math.round((Date.now() - startedAt) / 1000);
+    for (const s of scores) {
+      await rewardPlayer({ userId: s.userId, points: s.points, gameSlug: slug, groupId, reason: 'normal', durationSec, refId: `${slug}:${chatId}:${startedAt}` })
+        .catch((e) => console.error(`[${slug}]`, e));
+    }
+  };
+  const sozTop = new SozTop({
+    transport, pool: soztopPool, roundMs: async () => (await getSetting('timing')).soztopSec * 1000, onFinish: wordGameFinish('soztop'),
+  });
+  const zanjir = new Zanjir({
+    transport, isKnownWord, starterWord: () => starterWord(),
+    timing: async () => { const t = await getSetting('timing'); return { turnMs: t.zanjirTurnSec * 1000, joinMs: t.zanjirJoinSec * 1000 }; },
+    onFinish: wordGameFinish('zanjir'),
+  });
   const quizVote = new QuizVote({
     transport,
     onChosen: (chatId, arg) => launch(chatId, quizGame, arg).catch(async (e) => {
@@ -79,6 +102,7 @@ export function createBot() {
   const exclusive = async (chatId: number, run: () => Promise<void>): Promise<string | null> => {
     if (engine.isBusy(chatId) || starting.has(chatId)) return "⏳ Bu chatda o'yin ketmoqda. Tugashini kuting (adminlar: /stop).";
     if (quizVote.isOpen(chatId)) return '⏳ Hozir viktorina mavzusiga ovoz berilmoqda — tugmalardan birini bosing.';
+    if (sozTop.isOpen(chatId) || zanjir.isOpen(chatId)) return `⏳ Bu chatda ${sozTop.isOpen(chatId) ? "So'z top" : "So'z zanjiri"} ketmoqda. Tugashini kuting (adminlar: /stop).`;
     starting.add(chatId);
     try {
       const s = await openSessionForChat(chatId).catch(() => null);
@@ -117,6 +141,14 @@ export function createBot() {
     if (sp.kind === 'referral') await registerReferral(sp.referrerId, ctx.from.id, created);
     if (!(await gate(ctx))) return;
     if (sp.kind === 'tournament' && ctx.chat.type === 'private') return playTournament(ctx, sp.id);
+    if (sp.kind === 'session' && ctx.chat.type === 'private') {
+      const s = await getSession(sp.sessionId).catch(() => null);
+      if (!s) return void ctx.reply("Bu o'yin topilmadi yoki tugagan.");
+      const def = getGame(s.gameSlug);
+      return void ctx.reply(`${def?.emoji ?? '🎮'} <b>${esc(def?.title ?? "O'yin")}</b> — ${s.status === 'waiting' ? "qo'shilish uchun" : 'kuzatish uchun'} tugmani bosing:`, {
+        parse_mode: 'HTML', reply_markup: new InlineKeyboard().webApp(s.status === 'waiting' ? "▶️ Qo'shilish" : '👀 Kuzatish', sessionWebApp(sp.sessionId)),
+      });
+    }
     const kb = new InlineKeyboard();
     if (ctx.chat.type === 'private') kb.webApp('🎮 O\'ynash', env.WEBAPP_URL);
     else kb.url('🎮 O\'ynash', link({ kind: 'none' }));
@@ -163,7 +195,7 @@ export function createBot() {
       const m = await ctx.getChatMember(ctx.from.id);
       if (!['creator', 'administrator'].includes(m.status) && !isAdmin(ctx.from.id)) return void ctx.reply('Faqat guruh adminlari to\'xtata oladi.');
     }
-    const stopped = engine.stop(ctx.chat.id) || quizVote.cancel(ctx.chat.id);
+    const stopped = engine.stop(ctx.chat.id) || quizVote.cancel(ctx.chat.id) || (await sozTop.stop(ctx.chat.id)) || (await zanjir.stop(ctx.chat.id));
     const duels = isGroup(ctx) ? await cancelWaitingForChat(ctx.chat.id) : 0;
     await ctx.reply(stopped || duels ? "⏹ O'yin to'xtatildi." : "Faol o'yin yo'q.");
   });
@@ -228,19 +260,45 @@ export function createBot() {
       const sessionId = await createSession({ gameSlug: slug, creatorId: from.id, chatId: isGroup(ctx) ? ctx.chat!.id : null });
       const url = link({ kind: 'session', sessionId });
       // Guruhlarda web_app tugmasi ishlamaydi -> Mini App direct link (t.me/<bot>/<app>?startapp=s_<id>)
-      const kb = new InlineKeyboard().url(`${def.emoji} O'yinni ochish`, url);
+      // 1-tugma: Mini App darhol shu o'yin bilan ochiladi; 2-tugma: bot shaxsiy chatga Mini App tugmasini yuboradi
+      const kb = new InlineKeyboard().url(`${def.emoji} Qo'shilish`, url).url('🤖 Bot orqali', `https://t.me/${env.BOT_USERNAME}?start=${encodeStartParam({ kind: 'session', sessionId })}`);
       const msg = await ctx.reply(
         `${def.emoji} <b>${esc(from.first_name)}</b> ${def.title} o'ynashga chaqirmoqda!\n` +
         `Birinchi qo'shilgan raqib bo'ladi, qolganlar kuzatishi mumkin 👀\nSessiya: <code>${sessionId}</code>`,
         { parse_mode: 'HTML', reply_markup: kb },
       );
       await setSessionMessage(sessionId, msg.message_id);
+      // yaratuvchiga ham botdan Mini App tugmasi (botga yozmagan bo'lsa jim o'tadi)
+      await notifyPlayerJoined(ctx.api, { sessionId, gameSlug: slug, userId: from.id });
     };
     if (!isGroup(ctx)) return invite();
     const busy = await exclusive(ctx.chat.id, invite);
     if (busy) await ctx.reply(busy);
   };
   bot.command('shaxmat', (ctx) => startMiniAppGame(ctx, 'shaxmat'));
+  bot.command('shashka', (ctx) => startMiniAppGame(ctx, 'shashka'));
+  bot.command('billiard', (ctx) => startMiniAppGame(ctx, 'billiard'));
+
+  // ───────── So'z top / So'z zanjiri (faqat guruhda) ─────────
+  const startWordGame = async (ctx: Context, which: 'soztop' | 'zanjir') => {
+    if (!ctx.chat || !ctx.from) return;
+    const title = which === 'soztop' ? "🎤 So'z top" : "🔗 So'z zanjiri";
+    if (!isGroup(ctx)) return void ctx.reply(`${title} guruhda o'ynaladi: botni guruhga qo'shing va u yerda /${which} yozing.`, {
+      reply_markup: new InlineKeyboard().url("➕ Guruhga qo'shish", `https://t.me/${env.BOT_USERNAME}?startgroup=play`),
+    });
+    if (!(await gate(ctx))) return;
+    const from = ctx.from;
+    const busy = await exclusive(ctx.chat.id, () => (which === 'soztop' ? sozTop.start(ctx.chat!.id, from) : zanjir.start(ctx.chat!.id, from)));
+    if (busy) await ctx.reply(busy);
+  };
+  bot.command(['soztop', 'krokodil'], (ctx) => startWordGame(ctx, 'soztop'));
+  bot.command('zanjir', (ctx) => startWordGame(ctx, 'zanjir'));
+  bot.callbackQuery(/^(st|zj):/, async (ctx) => {
+    if (!ctx.chat) return ctx.answerCallbackQuery();
+    const g = ctx.callbackQuery.data.startsWith('st:') ? sozTop : zanjir;
+    const r = await g.button(ctx.chat.id, ctx.from, ctx.callbackQuery.data);
+    await ctx.answerCallbackQuery({ text: r.text, show_alert: r.alert });
+  });
   bot.command('xo', (ctx) => startMiniAppGame(ctx, 'xo'));
 
   bot.command('bolta', (ctx) => ctx.reply("🪓 <b>Bolta</b> — chinorni kesing, shoxlardan va chaqmoqdan qoching! Eng yaxshi natija reytingga yoziladi.", {
@@ -364,7 +422,7 @@ export function createBot() {
     if (isGroup(ctx) && ctx.chat) {
       await db.update(schema.groups).set({ isActive: st !== 'left' && st !== 'kicked' }).where(eq(schema.groups.id, ctx.chat.id));
       if (st === 'member' || st === 'administrator') {
-        await ctx.reply("Salom! 👋 Men guruhingizda viktorina va o'yinlar o'tkazaman.\nBoshlash: /quiz, /bayroq, /matematika, /soz, /shaxmat, /xo\nGuruhingiz endi <b>Guruhlar ligasi</b>da qatnashadi 🏆", { parse_mode: 'HTML' }).catch(() => {});
+        await ctx.reply("Salom! 👋 Men guruhingizda viktorina va o'yinlar o'tkazaman.\nBoshlash: /quiz, /bayroq, /soztop, /zanjir, /shaxmat, /shashka, /billiard\nSo'z o'yinlari uchun meni guruhda <b>admin</b> qiling — shunda javoblaringizni o'qiy olaman.\nGuruhingiz endi <b>Guruhlar ligasi</b>da qatnashadi 🏆", { parse_mode: 'HTML' }).catch(() => {});
       }
     }
   });
@@ -372,7 +430,8 @@ export function createBot() {
   // Guruhdagi matnli javoblar (so'z o'yini)
   bot.on('message:text', async (ctx, next) => {
     if (isGroup(ctx) && !ctx.message.text.startsWith('/')) {
-      await engine.answerText(ctx.chat.id, ctx.from, ctx.message.text);
+      const handled = (await sozTop.answerText(ctx.chat.id, ctx.from, ctx.message.text)) || (await zanjir.answerText(ctx.chat.id, ctx.from, ctx.message.text));
+      if (!handled) await engine.answerText(ctx.chat.id, ctx.from, ctx.message.text);
     }
     await next();
   });

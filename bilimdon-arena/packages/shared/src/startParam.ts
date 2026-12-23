@@ -50,6 +50,15 @@ export function parseStartParam(raw: string | null | undefined): StartParam {
   return { kind: 'none' };
 }
 
+/**
+ * Shaxsiy chatdagi web_app tugmasi uchun URL: Mini App to'g'ridan-to'g'ri shu sessiya/o'yin bilan ochiladi
+ * (web_app tugmasida start_param bo'lmaydi — klient ?startapp= ni o'qiydi).
+ */
+export function webAppUrl(base: string, p: StartParam): string {
+  const sp = encodeStartParam(p);
+  return sp ? `${base}${base.includes('?') ? '&' : '?'}startapp=${sp}` : base;
+}
+
 export function miniAppLink(botUsername: string, appShortName: string, p: StartParam): string {
   const sp = encodeStartParam(p);
   const base = `https://t.me/${botUsername}/${appShortName}`;

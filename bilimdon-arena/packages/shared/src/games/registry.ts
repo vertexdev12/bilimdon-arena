@@ -45,12 +45,22 @@ export const GAMES: GameDef[] = [
     description: "Emojilar qaysi so'z yoki tushunchani bildiradi?" },
   { slug: 'ugc', title: 'Shaxsiy testlar', emoji: '✍️', category: 'intellect', surface: 'hybrid', status: 'beta',
     commands: ['mytest'], minPlayers: 1, maxPlayers: 200, isQuiz: true, description: "O'z savollaringiz bilan yopiq test." },
+  { slug: 'soztop', title: "So'z top", emoji: '🎤', category: 'intellect', surface: 'chat', status: 'live',
+    commands: ['soztop', 'krokodil'], minPlayers: 3, maxPlayers: 200,
+    description: "Boshlovchi so'zni aytmasdan tushuntiradi, guruh topadi. Topgan keyingi boshlovchi bo'ladi." },
+  { slug: 'zanjir', title: "So'z zanjiri", emoji: '🔗', category: 'intellect', surface: 'chat', status: 'live',
+    commands: ['zanjir'], minPlayers: 2, maxPlayers: 30,
+    description: "Oldingi so'zning oxirgi harfiga so'z ayting. 20 soniyada javob bermagan chiqib ketadi." },
 
   // ── B) Duel — Mini App (2 o'yinchi) ──
   { slug: 'shaxmat', title: 'Shaxmat', emoji: '♟️', category: 'board', surface: 'miniapp', status: 'live',
     commands: ['shaxmat'], minPlayers: 2, maxPlayers: 2, description: 'Taymerli shaxmat, taslim / durang taklifi.' },
   { slug: 'xo', title: 'X-O', emoji: '❌', category: 'board', surface: 'miniapp', status: 'live',
     commands: ['xo'], minPlayers: 2, maxPlayers: 2, description: 'Klassik krestik-nolik 3×3.' },
+  { slug: 'shashka', title: 'Shashka', emoji: '⚫', category: 'board', surface: 'miniapp', status: 'live',
+    commands: ['shashka'], minPlayers: 2, maxPlayers: 2, description: "Rus shashkasi: urish majburiy, damka uzoqqa yuradi. Taymerli duel." },
+  { slug: 'billiard', title: 'Billiard', emoji: '🎱', category: 'board', surface: 'miniapp', status: 'live',
+    commands: ['billiard'], minPlayers: 2, maxPlayers: 2, description: "8 sharli billiard: o'z guruhingizni (yaxlit/yo'l-yo'l) tushirib, oxirida 8-sharni." },
 
   // ── C) Arkada — Mini App (yakka, natija serverda tekshiriladi) ──
   { slug: 'bolta', title: 'Bolta', emoji: '🪓', category: 'arcade', surface: 'miniapp', status: 'live',

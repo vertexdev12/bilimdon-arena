@@ -25,6 +25,12 @@ export interface SettingsMap {
     pauseSec: number;
     /** viktorina mavzusiga ovoz berish vaqti */
     voteSec: number;
+    /** So'z top: boshlovchi so'zni tushuntirishi uchun vaqt */
+    soztopSec: number;
+    /** So'z zanjiri: navbatdagi o'yinchining javob vaqti */
+    zanjirTurnSec: number;
+    /** So'z zanjiri: o'yinga qo'shilish vaqti */
+    zanjirJoinSec: number;
   };
 }
 
@@ -33,7 +39,7 @@ export const TIMED_GAMES = ['quiz', 'bayroq', 'matematika', 'soz', 'maqol', 'emo
 export const DEFAULT_SETTINGS: SettingsMap = {
   subscription: { enabled: false, exemptTelegramPremium: false, exemptAppPremium: true, checkInGroups: false },
   economy: { dailyCoinCap: 500, referralRewardCoins: 100, premiumMonthlyStars: 150 },
-  timing: { answerSec: Object.fromEntries(TIMED_GAMES.map((g) => [g, 3])), pauseSec: 3, voteSec: 12 },
+  timing: { answerSec: Object.fromEntries(TIMED_GAMES.map((g) => [g, 3])), pauseSec: 3, voteSec: 12, soztopSec: 120, zanjirTurnSec: 20, zanjirJoinSec: 40 },
 };
 
 const cache = new Map<string, { v: unknown; at: number }>();

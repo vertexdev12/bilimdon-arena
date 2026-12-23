@@ -23,6 +23,7 @@ async function load() {
     rooms: await import('./realtime/rooms'),
     lb: await import('./modules/leaderboard'),
     tour: await import('./modules/tournaments'),
+    words: await import('./modules/wordbank'),
   };
 }
 
@@ -164,5 +165,47 @@ describe('integratsiya', () => {
     expect((await tour.listForUser(704)).find((x) => x.id === b.id)?.me).toMatchObject({ joined: true, score: 40 });
     expect(await tour.cancelTournament(b.id)).toEqual({ refunded: 0, paid: 0 });
     await expect(tour.joinFree(b.id, 703)).rejects.toThrow(/bekor/);
+  });
+});
+
+describe("admin so'zlari", () => {
+  it("adds words to So'z zanjiri dictionary and So'z top pool, skipping duplicates", async () => {
+    expect(await m.words.isKnownWord('bilimdonchik')).toBe(false);
+    const r = await m.words.addCustomWords('zanjir', ['Bilimdonchik', 'bilimdonchik', 'olma', 'x'], 1);
+    expect(r.added).toBe(1); // olma lug'atda bor, x juda qisqa, takror o'tkaziladi
+    expect(await m.words.isKnownWord('BILIMDONCHIK')).toBe(true);
+    await m.words.addCustomWords('soztop', ['Kosmik kema'], 1);
+    expect((await m.words.soztopPool()).some((w) => w.word === 'kosmik kema')).toBe(true);
+    const list = await m.words.listCustomWords('soztop');
+    await m.words.deleteCustomWord(list[0]!.id);
+    expect((await m.words.soztopPool()).some((w) => w.word === 'kosmik kema')).toBe(false);
+  });
+});
+
+describe('shashka va billiard sessiyalari', () => {
+  it('play through rooms: legal moves only, resign finishes; joining sends the bot DM hook', async () => {
+    for (const id of [701, 702]) await m.users.upsertUser({ id, first_name: `P${id}` });
+    const ws = { readyState: 1, send: () => {} } as never;
+    const joined: number[] = [];
+    m.rooms.rooms.onPlayerJoined = async (i) => { joined.push(i.userId); };
+    m.rooms.rooms.onMatchStarted = async () => {};
+
+    const sh = await m.sessions.createSession({ gameSlug: 'shashka', creatorId: 701 });
+    await m.rooms.rooms.join({ ws, userId: 701, name: 'A' }, sh);
+    await m.rooms.rooms.join({ ws, userId: 702, name: 'B' }, sh);
+    // c3-d4: 5-qator (index 42) -> 4-qator (35)
+    await expect(m.rooms.rooms.move(701, sh, { path: [42, 34] })).rejects.toThrow(/Qoidaga zid/);
+    await m.rooms.rooms.move(701, sh, { path: [42, 35] });
+    await expect(m.rooms.rooms.move(701, sh, { path: [44, 37] })).rejects.toThrow(/navbat/);
+    await m.rooms.rooms.resign(702, sh);
+    expect((await m.sessions.getSession(sh))?.winnerUserId).toBe(701);
+
+    const bi = await m.sessions.createSession({ gameSlug: 'billiard', creatorId: 701 });
+    await m.rooms.rooms.join({ ws, userId: 701, name: 'A' }, bi);
+    await m.rooms.rooms.join({ ws, userId: 702, name: 'B' }, bi);
+    await m.rooms.rooms.move(701, bi, { angle: 0, power: 1 });
+    const s = await m.sessions.getSession(bi);
+    expect((s?.state as { shots: number }).shots).toBe(1);
+    expect(joined).toEqual([]); // yaratuvchi createSession'da o'tiradi; ikkinchisi qo'shilganda o'yin boshlanadi
   });
 });

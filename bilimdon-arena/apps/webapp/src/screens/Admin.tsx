@@ -9,12 +9,12 @@ interface Stats { users: number; newToday: number; active24h: number; premium: n
 interface AdminUser { id: number; firstName: string; username: string | null; coins: number; level: number; isPremium: boolean; premiumUntil: string | null; isBanned: boolean; isAdmin: boolean; lastSeenAt: string | null }
 interface Item { id: string; category: string; title: string; priceCoins: number | null; priceStars: number | null; isActive: boolean }
 interface Economy { dailyCoinCap: number; referralRewardCoins: number; premiumMonthlyStars: number }
-interface Timing { answerSec: Record<string, number>; pauseSec: number; voteSec: number }
+interface Timing { answerSec: Record<string, number>; pauseSec: number; voteSec: number; soztopSec: number; zanjirTurnSec: number; zanjirJoinSec: number }
 interface Sub { enabled: boolean; checkInGroups: boolean; exemptTelegramPremium: boolean; exemptAppPremium: boolean }
 
 const CATEGORY: Record<string, string> = { frame: 'Ramka', badge: 'Nishon', skin: "O'yin dizayni", boost: 'Kuchaytirgich', coins: 'Tanga paketi', premium: 'Premium' };
 
-const TABS = [['stats', 'Statistika'], ['users', 'Foydalanuvchilar'], ['tournaments', 'Turnirlar'], ['prices', 'Narxlar'], ['settings', 'Sozlamalar']] as const;
+const TABS = [['stats', 'Statistika'], ['users', 'Foydalanuvchilar'], ['tournaments', 'Turnirlar'], ['words', "So'zlar"], ['prices', 'Narxlar'], ['settings', 'Sozlamalar']] as const;
 type TabId = typeof TABS[number][0];
 
 export function Admin() {
@@ -31,6 +31,7 @@ export function Admin() {
       {tab === 'stats' && <StatsTab />}
       {tab === 'users' && <UsersTab say={say} fail={fail} />}
       {tab === 'tournaments' && <TournamentsTab say={say} fail={fail} />}
+      {tab === 'words' && <WordsTab say={say} fail={fail} />}
       {tab === 'prices' && <PricesTab say={say} fail={fail} />}
       {tab === 'settings' && <SettingsTab say={say} fail={fail} />}
     </div>
@@ -201,6 +202,12 @@ function SettingsTab({ say, fail }: Notify) {
           <input type="number" min={1} max={30} value={tm.pauseSec} onChange={(e) => setTm({ ...tm, pauseSec: sec(e.target.value) })} /></label>
         <label className="field">Viktorina mavzusiga ovoz berish
           <input type="number" min={3} max={60} value={tm.voteSec} onChange={(e) => setTm({ ...tm, voteSec: sec(e.target.value) })} /></label>
+        <label className="field">🎤 So'z top: tushuntirish vaqti
+          <input type="number" min={30} max={600} value={tm.soztopSec} onChange={(e) => setTm({ ...tm, soztopSec: sec(e.target.value) })} /></label>
+        <label className="field">🔗 So'z zanjiri: javob vaqti
+          <input type="number" min={5} max={120} value={tm.zanjirTurnSec} onChange={(e) => setTm({ ...tm, zanjirTurnSec: sec(e.target.value) })} /></label>
+        <label className="field">🔗 So'z zanjiri: qo'shilish vaqti
+          <input type="number" min={10} max={180} value={tm.zanjirJoinSec} onChange={(e) => setTm({ ...tm, zanjirJoinSec: sec(e.target.value) })} /></label>
       </div>
       <div className="inline">
         <button className="btn primary" onClick={saveTiming}>Vaqtlarni saqlash</button>
@@ -297,6 +304,48 @@ function TournamentsTab({ say, fail }: Notify) {
         ))}
         {!list.length && <li className="row muted">Hali turnir yo'q</li>}
       </ul>
+    </>
+  );
+}
+
+/** So'z top va So'z zanjiri uchun qo'shimcha so'zlar */
+function WordsTab({ say, fail }: Notify) {
+  const [game, setGame] = useState<'soztop' | 'zanjir'>('soztop');
+  const [data, setData] = useState<{ builtIn: number; words: { id: number; word: string }[] } | null>(null);
+  const [text, setText] = useState('');
+  const load = useCallback(() => api<{ builtIn: number; words: { id: number; word: string }[] }>(`/api/admin/words?game=${game}`).then(setData).catch(fail), [game, fail]);
+  useEffect(() => { setData(null); void load(); }, [load]);
+  const add = async () => {
+    const words = text.split(/[\n,]+/).map((w) => w.trim()).filter(Boolean);
+    if (!words.length) return;
+    try {
+      const r = await api<{ added: number; skipped: number }>('/api/admin/words', { method: 'POST', body: { game, words } });
+      say(`${r.added} ta so'z qo'shildi${r.skipped ? `, ${r.skipped} tasi o'tkazib yuborildi (takror yoki ro'yxatda bor)` : ''}`);
+      setText(''); void load();
+    } catch (e) { fail(e); }
+  };
+  const del = (id: number) => api(`/api/admin/words/${id}`, { method: 'DELETE' }).then(() => { say("O'chirildi"); void load(); }).catch(fail);
+  return (
+    <>
+      <div className="chips" role="tablist" style={{ marginTop: 12 }}>
+        {([['soztop', "🎤 So'z top"], ['zanjir', "🔗 So'z zanjiri lug'ati"]] as const).map(([id, l]) => (
+          <button key={id} role="tab" aria-selected={game === id} className={game === id ? 'chip on' : 'chip'} onClick={() => setGame(id)}>{l}</button>
+        ))}
+      </div>
+      <p className="fine">
+        {game === 'soztop'
+          ? `Boshlovchi tushuntiradigan so'zlar. Ichki ro'yxatda ${data?.builtIn ?? '…'} ta so'z bor; bu yerda qo'shganlaringiz ham o'yinga tushadi. Ikki so'zli ibora ham bo'ladi (masalan: kosmik kema).`
+          : `O'yinchi aytgan so'z lug'atda bo'lishi kerak. Lug'atda ${data?.builtIn ?? '…'} ta so'z bor; u yerda yo'q to'g'ri so'zlarni shu yerga qo'shing.`}
+      </p>
+      <label className="field">Har qatorga bitta so'z (yoki vergul bilan)
+        <textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder={game === 'soztop' ? 'samovar\nkosmik kema' : "qo'g'irchoqboz"} /></label>
+      <button className="btn primary" disabled={!text.trim()} onClick={add}>Qo'shish</button>
+      <h3>Qo'shilgan so'zlar {data && <small className="muted">{data.words.length}</small>}</h3>
+      {data?.words.length ? (
+        <ul className="list">
+          {data.words.map((w) => <li key={w.id} className="row"><span className="grow">{w.word}</span><button className="btn small ghost" onClick={() => del(w.id)}>O'chirish</button></li>)}
+        </ul>
+      ) : <p className="empty">Hali qo'shilmagan. Ichki ro'yxat ishlayapti.</p>}
     </>
   );
 }

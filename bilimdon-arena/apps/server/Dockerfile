@@ -14,6 +14,7 @@ ENV NODE_ENV=production
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/apps/server/dist ./dist
 COPY --from=build /app/apps/server/drizzle ./drizzle
+COPY --from=build /app/apps/server/data ./data
 EXPOSE 8080
 # index.js ishga tushganda migratsiya va seed avtomatik bajariladi
 CMD ["node", "dist/index.js"]

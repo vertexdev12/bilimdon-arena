@@ -15,6 +15,13 @@
       "when": 1797948320157,
       "tag": "0001_tournaments",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798009333985,
+      "tag": "0002_game_words",
+      "breakpoints": true
     }
   ]
 }

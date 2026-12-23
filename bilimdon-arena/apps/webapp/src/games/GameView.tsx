@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Chess } from 'chess.js';
-import { xoBotMove, xoInitial, xoMove, getGame, type XoState, type ChessPublicState, miniAppLink } from '@bilimdon/shared';
+import {
+  xoBotMove, xoInitial, xoMove, getGame, miniAppLink, draughtsInitial, draughtsApply, draughtsMoves, draughtsResult, billiardInitial, billiardShoot, groupOf,
+  type XoState, type ChessPublicState, type DraughtsPublicState, type DraughtsPosition, type DraughtsMove, type BilliardPosition,
+} from '@bilimdon/shared';
+import { DraughtsBoard } from './DraughtsBoard';
+import { BilliardTable, groupInfo } from './BilliardTable';
 import { api, isDemo } from '../lib/api';
 import { useSession } from '../lib/useSession';
 import { haptic, openLink } from '../lib/telegram';
@@ -12,6 +17,7 @@ import { GameOver, type Outcome } from './GameOver';
 export interface EndActions { onGames: () => void; onNew: () => void }
 
 const BOT = (import.meta.env.VITE_BOT_USERNAME as string) || 'BilimdonArenaBot';
+const ICON: Record<string, [string, string]> = { xo: ['❌', '⭕'], shaxmat: ['♙', '♟'], shashka: ['⚪', '⚫'], billiard: ['🎱', '🎱'] };
 const fmt = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
 /** Duel: demo'da bot bilan, aks holda server sessiyasi yaratiladi va do'stga havola yuboriladi. */
@@ -22,7 +28,7 @@ export function Duel({ gameSlug, onGames, onNew }: { gameSlug: string } & EndAct
     if (isDemo) return;
     api<{ id: string }>('/api/sessions', { method: 'POST', body: { gameSlug } }).then((r) => setSessionId(r.id)).catch((e) => setErr(e.message));
   }, [gameSlug]);
-  if (isDemo) return gameSlug === 'xo' ? <XoVsBot /> : <ChessVsBot onGames={onGames} />;
+  if (isDemo) return gameSlug === 'xo' ? <XoVsBot /> : gameSlug === 'shashka' ? <DraughtsVsBot /> : gameSlug === 'billiard' ? <BilliardVsBot /> : <ChessVsBot onGames={onGames} />;
   if (err) return <p className="error">{err}</p>;
   return sessionId ? <OnlineGame sessionId={sessionId} gameSlug={gameSlug} onGames={onGames} onNew={onNew} /> : <p className="muted">Sessiya yaratilmoqda…</p>;
 }
@@ -55,6 +61,27 @@ export function OnlineGame({ sessionId, gameSlug, spectate = false, onGames, onN
     board = <ChessBoard fen={st.fen} flipped={mySeat === 1} lastMove={st.lastMove} canMove={isPlayer && snap.status === 'active' && mySeat === turnSeat}
       onMove={(from, to, promotion) => { haptic.tap(); send({ t: 'move', sessionId, move: { from, to, promotion } }); }} />;
   }
+  if (gameSlug === 'shashka' && snap.state) {
+    const st = snap.state as unknown as DraughtsPublicState;
+    turnSeat = st.turn === 'w' ? 0 : 1;
+    clocks = [...st.clocksMs];
+    if (snap.status === 'active') clocks[turnSeat] -= Date.now() - snap.serverTime;
+    board = <DraughtsBoard pos={st} flipped={mySeat === 1} lastMove={st.lastMove} canMove={isPlayer && snap.status === 'active' && mySeat === turnSeat}
+      onMove={(path) => { haptic.tap(); send({ t: 'move', sessionId, move: { path } }); }} />;
+  }
+  let shotLeft: number | null = null;
+  let billiardNote = '';
+  if (gameSlug === 'billiard' && snap.state) {
+    const st = snap.state as unknown as BilliardPosition & { leftMs: number | null };
+    turnSeat = st.turn;
+    if (st.leftMs != null && snap.status === 'active') shotLeft = st.leftMs - (Date.now() - snap.serverTime);
+    billiardNote = [st.lastShot?.foul ? `⚠️ ${st.lastShot.foul}` : '', st.lastShot?.note ?? ''].filter(Boolean).join(' · ');
+    board = <>
+      {isPlayer && <p className="fine center-text">{groupInfo(st, mySeat as 0 | 1)}</p>}
+      <BilliardTable pos={st} canShoot={isPlayer && snap.status === 'active' && mySeat === turnSeat}
+        onShoot={(angle, power) => { haptic.tap(); send({ t: 'move', sessionId, move: { angle, power } }); }} />
+    </>;
+  }
   const drawOffer = (snap.state as ChessPublicState | null)?.drawOfferBy;
   let outcome: Outcome | null = null;
   let detail = '';
@@ -72,8 +99,9 @@ export function OnlineGame({ sessionId, gameSlug, spectate = false, onGames, onN
       <div className="players">
         {[0, 1].map((seat) => (
           <div key={seat} className={`player ${snap.status === 'active' && turnSeat === seat ? 'turn' : ''}`}>
-            <span>{gameSlug === 'xo' ? (seat === 0 ? '❌' : '⭕') : seat === 0 ? '♙' : '♟'} {name(seat)}</span>
+            <span>{ICON[gameSlug]?.[seat] ?? ''} {name(seat)}</span>
             {clocks && <b className="clock">{fmt(clocks[seat]!)}</b>}
+            {shotLeft != null && turnSeat === seat && <b className="clock">{fmt(shotLeft)}</b>}
           </div>
         ))}
       </div>
@@ -83,6 +111,7 @@ export function OnlineGame({ sessionId, gameSlug, spectate = false, onGames, onN
         {snap.status === 'active' && (isPlayer ? (mySeat === turnSeat ? 'Sizning navbatingiz' : 'Raqib o\'ylamoqda') : `Kuzatuvchi rejimi, ${snap.spectators} kishi kuzatmoqda`)}
         {snap.status === 'finished' && (winnerName ? `G'olib: ${winnerName}` : 'Durang')}
       </p>
+      {billiardNote && snap.status === 'active' && <p className="fine center-text">{billiardNote}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {outcome && <GameOver outcome={outcome} detail={detail} reason={snap.result?.reason} winnerName={winnerName} onGames={onGames} onNew={onNew} />}
       <div className="actions">
@@ -141,6 +170,62 @@ function ChessVsBot({ onGames }: { onGames: () => void }) {
       <ChessBoard fen={fen} flipped={false} canMove={!over && c.turn() === 'w'} lastMove={last} onMove={move} />
       <p className="status">{over ? (c.isCheckmate() ? (c.turn() === 'b' ? 'Mat! Siz yutdingiz' : 'Mat. Bot yutdi') : 'Durang') : c.turn() === 'w' ? 'Sizning navbatingiz' : 'Bot o\'ylamoqda'}</p>
       {over && <GameOver outcome={c.isCheckmate() ? (c.turn() === 'b' ? 'win' : 'lose') : 'draw'} detail={c.isCheckmate() ? 'Mat' : c.isStalemate() ? 'Pat' : ''} onGames={onGames} onNew={reset} />}
+    </div>
+  );
+}
+
+/** Demo: shashka oddiy botga qarshi (bot ko'proq uradigan yurishni tanlaydi) */
+function DraughtsVsBot() {
+  const [pos, setPos] = useState<DraughtsPosition>(draughtsInitial());
+  const [last, setLast] = useState<DraughtsMove>();
+  const res = draughtsResult(pos);
+  const move = (path: number[]) => {
+    haptic.tap();
+    const r = draughtsApply(pos, path);
+    setPos(r.pos); setLast(r.move);
+    if (draughtsResult(r.pos)) return;
+    setTimeout(() => {
+      const ms = draughtsMoves(r.pos);
+      const best = Math.max(...ms.map((m) => m.captured.length));
+      const pool = ms.filter((m) => m.captured.length === best);
+      const pick = pool[Math.floor(Math.random() * pool.length)]!;
+      const b = draughtsApply(r.pos, pick.path);
+      setPos(b.pos); setLast(b.move);
+    }, 450);
+  };
+  return (
+    <div className="game-screen">
+      <p className="fine">Demo: siz oq donalar, bot qora. Onlayn duel Telegram ichida.</p>
+      <DraughtsBoard pos={pos} flipped={false} canMove={!res && pos.turn === 'w'} lastMove={last} onMove={move} />
+      <p className="status">{res ? (res === 'draw' ? 'Durang' : res === 'w' ? 'Siz yutdingiz 🎉' : 'Bot yutdi') : pos.turn === 'w' ? 'Sizning navbatingiz' : 'Bot o\'ylamoqda…'}</p>
+      {res && <div className="actions"><button className="btn primary" onClick={() => { setPos(draughtsInitial()); setLast(undefined); }}>Yana o'ynash</button></div>}
+    </div>
+  );
+}
+
+/** Demo: billiard botga qarshi (bot o'z shariga qarab uradi) */
+function BilliardVsBot() {
+  const [pos, setPos] = useState<BilliardPosition>(billiardInitial());
+  useEffect(() => {
+    if (pos.turn !== 1 || pos.winner !== null) return;
+    const t = setTimeout(() => {
+      const cue = pos.balls.find((b) => b.id === 0)!;
+      const mine = pos.groups[1];
+      const targets = pos.balls.filter((b) => !b.in && b.id !== 0 && (mine ? groupOf(b.id) === mine : b.id !== 8));
+      const t8 = targets.length ? targets : pos.balls.filter((b) => b.id === 8 && !b.in);
+      const tg = t8[Math.floor(Math.random() * t8.length)] ?? cue;
+      setPos(billiardShoot(pos, 1, Math.atan2(tg.y - cue.y, tg.x - cue.x) + (Math.random() - 0.5) * 0.06, 0.55 + Math.random() * 0.3));
+    }, 3500);
+    return () => clearTimeout(t);
+  }, [pos]);
+  const over = pos.winner !== null;
+  return (
+    <div className="game-screen">
+      <p className="fine">Demo: botga qarshi. Siz 1-o'yinchisiz. {groupInfo(pos, 0)}</p>
+      <BilliardTable pos={pos} canShoot={!over && pos.turn === 0} onShoot={(a, p) => { haptic.tap(); setPos(billiardShoot(pos, 0, a, p)); }} />
+      <p className="status">{over ? (pos.winner === 0 ? 'Siz yutdingiz 🎉' : 'Bot yutdi') : pos.turn === 0 ? 'Sizning navbatingiz' : 'Bot zarba bermoqda…'}
+        {pos.lastShot && (pos.lastShot.foul || pos.lastShot.note) ? ` — ${[pos.lastShot.foul, pos.lastShot.note].filter(Boolean).join(', ')}` : ''}</p>
+      {over && <div className="actions"><button className="btn primary" onClick={() => setPos(billiardInitial())}>Yana o'ynash</button></div>}
     </div>
   );
 }
