@@ -52,7 +52,13 @@ export function MyGroup({ onCoins }: { onCoins: (coins: number) => void }) {
         </section>
       ) : (
         <>
-          <p className="muted">Guruhingizda viktorina, So'z top, So'z zanjiri, shaxmat va boshqa o'yinlar. To'lov turini tanlang:</p>
+          <section className="trial-box">
+            <h2>🎁 {d.trialDays} kun bepul sinov</h2>
+            <p>Botni guruhingizga qo'shing va admin qiling — {d.trialDays} kun davomida barcha o'yinlar bepul. Sinov tugagach bot ishlashi uchun <b>kuniga {d.dailyCoins} tanga</b> yoki <b>oyiga {d.monthlyStars} ⭐ Stars</b> to'lashingiz kerak bo'ladi.</p>
+            <button className="btn primary" onClick={() => openLink(d.addUrl)}>➕ Botni guruhga qo'shish ({d.trialDays} kun bepul)</button>
+          </section>
+          <h3>To'lov usullari</h3>
+          <p className="muted">Sinov tugaganda yoki hozirning o'zida — ikkalasidan birini tanlang:</p>
           <div className="plans">
             <div className="plan">
               <span className="plan-ico" aria-hidden>⭐</span>
@@ -67,9 +73,9 @@ export function MyGroup({ onCoins }: { onCoins: (coins: number) => void }) {
           </div>
           <p className="fine">Balansingiz: <b>{d.coins.toLocaleString('uz')}</b> tanga{d.coins >= d.dailyCoins ? ` — taxminan ${days} kunga yetadi` : ' — kunlik to\'lovga yetmaydi'}. Tanga tugasa bot guruhda to'xtaydi; qayta yoqish shu sahifada.</p>
           <ol className="steps">
-            <li>To'lov turini tanlang</li>
-            <li>«Guruhga qo'shish» tugmasi bilan botni guruhingizga qo'shing</li>
+            <li>«Botni guruhga qo'shish» tugmasi bilan botni guruhingizga qo'shing</li>
             <li>Botni guruhda <b>admin</b> qiling — o'yinlar ochiladi</li>
+            <li>{d.trialDays} kunlik sinovdan keyin shu sahifada Stars yoki tanga bilan to'lang. To'lanmasa bot guruhda to'xtaydi va guruhda ikkala to'lov usuli ko'rsatiladi</li>
           </ol>
         </>
       )}

@@ -420,3 +420,7 @@ button.coin-pill { font: inherit; color: inherit; cursor: pointer; }
 .prize-row .field { min-width: 0; flex: 1; }
 .quest:has(.quest-actions) { flex-wrap: wrap; }
 .quest:has(.quest-actions) .quest-actions { width: 100%; justify-content: flex-end; }
+.trial-box { margin: 4px 0 8px; padding: 16px; border-radius: 16px; background: linear-gradient(135deg, color-mix(in srgb, var(--tile) 18%, transparent), color-mix(in srgb, var(--gold) 12%, transparent)); border: 1px solid color-mix(in srgb, var(--tile) 45%, transparent); }
+.trial-box h2 { margin: 0 0 6px; font-size: 20px; }
+.trial-box p { margin: 0 0 12px; font-size: 14px; line-height: 1.45; }
+.trial-box .btn { width: 100%; }

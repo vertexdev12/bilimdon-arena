@@ -67,7 +67,9 @@ export async function groupAccess(chatId: number): Promise<GroupAccess> {
   else if (lic && ls?.active) v = { ok: true, kind: 'paid', until: ls.until, plan: lic.plan as 'stars' | 'coins', ownerId: lic.ownerId, ...base };
   else if (g?.paidUntil && g.paidUntil > now) v = { ok: true, kind: 'paid', until: g.paidUntil, plan: 'legacy', ...base };
   else {
-    const trialEnd = new Date((g?.createdAt?.getTime() ?? now.getTime()) + cfg.trialDays * 86400_000);
+    // sinov: guruh qo'shilgan yoki pullik rejim yoqilgan paytdan (qaysi keyin bo'lsa)
+    const start = Math.max(g?.createdAt?.getTime() ?? now.getTime(), cfg.enabledAt ? Date.parse(cfg.enabledAt) || 0 : 0);
+    const trialEnd = new Date(start + cfg.trialDays * 86400_000);
     v = trialEnd > now
       ? { ok: true, kind: 'trial', until: trialEnd, ...base }
       : { ok: false, kind: 'expired', until: ls?.until ?? g?.paidUntil ?? trialEnd, plan: lic?.plan as 'stars' | 'coins' | undefined, ownerId: lic?.ownerId, ...base };

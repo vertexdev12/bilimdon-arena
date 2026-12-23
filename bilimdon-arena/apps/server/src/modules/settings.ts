@@ -25,6 +25,8 @@ export interface SettingsMap {
     dailyCoins: number;
     /** yangi guruhga bepul sinov kunlari */
     trialDays: number;
+    /** pullik rejim oxirgi marta yoqilgan vaqt (ISO) — eski guruhlar sinovi shundan hisoblanadi */
+    enabledAt?: string | null;
   };
   /** Guruh o'yinlarining vaqtlari (soniyada) — admin paneldan o'zgartiriladi */
   timing: {
@@ -68,7 +70,14 @@ export async function getSetting<K extends keyof SettingsMap>(key: K): Promise<S
 }
 
 export async function setSetting<K extends keyof SettingsMap>(key: K, patch: Partial<SettingsMap[K]>) {
-  const next = { ...(await getSetting(key)), ...patch };
+  const prev = await getSetting(key);
+  const next = { ...prev, ...patch };
+  // guruh obunasi yoqilganda: eski guruhlar darhol bloklanmasin — sinov muddati shu paytdan boshlanadi
+  if (key === 'groupAccess') {
+    const was = prev as SettingsMap['groupAccess'];
+    const now = next as SettingsMap['groupAccess'];
+    if (now.enabled && !was.enabled) now.enabledAt = new Date().toISOString();
+  }
   await db.insert(schema.appSettings).values({ key, value: next })
     .onConflictDoUpdate({ target: schema.appSettings.key, set: { value: next, updatedAt: new Date() } });
   cache.delete(key);

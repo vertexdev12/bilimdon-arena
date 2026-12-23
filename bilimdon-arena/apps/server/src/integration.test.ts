@@ -272,6 +272,7 @@ describe("do'kon, guruh obunasi va anti-cheat", () => {
     ga.invalidateGroupAccess(-100777);
     expect((await ga.groupAccess(-100777)).kind).toBe('trial');
     await db.update(schema.groups).set({ createdAt: new Date(Date.now() - 10 * 86400_000) }).where(eq(schema.groups.id, -100777));
+    await settings.setSetting('groupAccess', { enabledAt: new Date(Date.now() - 10 * 86400_000).toISOString() });
     ga.invalidateGroupAccess(-100777);
     expect((await ga.groupAccess(-100777)).ok).toBe(false);
 
@@ -308,6 +309,24 @@ describe("do'kon, guruh obunasi va anti-cheat", () => {
 });
 
 describe('guruh litsenziyasi, vazifalar', () => {
+  it('enabling paid mode gives existing old groups a fresh trial instead of blocking them', async () => {
+    const ga = await import('./modules/groupAccess');
+    const settings = await import('./modules/settings');
+    const { db, schema } = m.db;
+    await settings.setSetting('groupAccess', { enabled: false });
+    await db.insert(schema.groups).values({ id: -100800, title: 'Eski guruh', createdAt: new Date(Date.now() - 60 * 86400_000) });
+    const cfg = await settings.setSetting('groupAccess', { enabled: true, trialDays: 3 });
+    expect(cfg.enabledAt).toBeTruthy();
+    const a = await ga.groupAccess(-100800);
+    expect(a).toMatchObject({ ok: true, kind: 'trial' });
+    expect(a.until!.getTime() - Date.parse(cfg.enabledAt!)).toBe(3 * 86400_000);
+    // qayta saqlash (allaqachon yoqilgan) sinovni yangilamaydi
+    expect((await settings.setSetting('groupAccess', { dailyCoins: 90 })).enabledAt).toBe(cfg.enabledAt);
+    ga.invalidateGroupAccess(-100800);
+    await settings.setSetting('groupAccess', { enabled: true, trialDays: 0 });
+    ga.invalidateGroupAccess(-100800);
+    expect((await ga.groupAccess(-100800)).ok).toBe(false);
+  });
   it('coins plan: charged now and every midnight, stops when coins run out; binds to the group the owner adds the bot to', async () => {
     const ga = await import('./modules/groupAccess');
     const settings = await import('./modules/settings');

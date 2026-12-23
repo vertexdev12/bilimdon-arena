@@ -69,7 +69,7 @@ async function groupGate(ctx: Context): Promise<boolean> {
   if (Date.now() - last > 60_000) {
     paywallNoticeAt.set(ctx.chat.id, Date.now());
     await ctx.reply(
-      `🔒 <b>Bu guruhda bot faol emas</b>\nBotni guruhda ishlatish: <b>${a.price} ⭐ / oy</b> yoki <b>${a.dailyCoins} tanga / kun</b>.\nGuruh egasi pastdagi tugma orqali yoqadi 👇`,
+      `🔒 <b>Bepul sinov muddati tugadi — bot bu guruhda to'xtatildi</b>\n\nBot ishlashi uchun guruh egasi ikki usuldan birini tanlaydi:\n⭐ <b>${a.price} Stars / oy</b> — har oy avtomatik\n🪙 <b>${a.dailyCoins} tanga / kun</b> — har kuni 00:00 da yechiladi\n\nPastdagi tugmani bosing 👇`,
       { parse_mode: 'HTML', reply_markup: new InlineKeyboard().url('🤖 Botni yoqish', `https://t.me/${env.BOT_USERNAME}?start=${groupParam(ctx.chat.id)}`) },
     ).catch(() => {});
   }
@@ -241,9 +241,10 @@ export function createBot() {
       `🤖 <b>Botni o'z guruhingizda ishlatish</b>`,
       a.kind === 'off' ? "\nHozir bot barcha guruhlarda bepul ishlaydi — to'lov shart emas. Botni guruhingizga qo'shing 👇" : '',
       g ? `\nGuruh: <b>${esc(g.title)}</b>` : '',
-      `\nNarx: <b>${a.price} ⭐ / oy</b> (har oy avtomatik yangilanadi) yoki <b>${a.dailyCoins} tanga / kun</b> (har kuni 00:00 da hisobingizdan yechiladi; tanga yetmasa bot guruhda to'xtaydi).`,
+      a.kind !== 'off' ? `\n🎁 Botni guruhingizga qo'shsangiz <b>${(await getSetting('groupAccess')).trialDays} kun bepul</b> sinab ko'rasiz. Keyin bot ishlashi uchun quyidagi ikki usuldan birida to'laysiz:` : '',
+      `Narx: <b>${a.price} ⭐ / oy</b> (har oy avtomatik yangilanadi) yoki <b>${a.dailyCoins} tanga / kun</b> (har kuni 00:00 da hisobingizdan yechiladi; tanga yetmasa bot guruhda to'xtaydi).`,
       `Sizning balansingiz: <b>${me?.coins ?? 0}</b> tanga.`,
-      `\n<b>Qanday ishlaydi:</b>\n1) To'lov turini tanlang\n2) «Guruhga qo'shish» tugmasi bilan botni guruhingizga qo'shing\n3) Botni guruhda <b>admin</b> qiling — o'yinlar ochiladi`,
+      `\n<b>Qanday ishlaydi:</b>\n1) «Guruhga qo'shish» tugmasi bilan botni guruhingizga qo'shing va <b>admin</b> qiling\n2) Sinov muddatida o'yinlar bepul\n3) Sinov tugagach shu yerda to'lov turini tanlang: Stars yoki tanga`,
       lics.length ? `\n<b>Litsenziyalarim:</b>\n${lics.map(licLine).join('\n')}` : '',
     ].filter(Boolean);
     const gp = groupId ? `:${groupId}` : '';
