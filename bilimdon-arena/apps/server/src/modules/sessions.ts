@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { getGame } from '@bilimdon/shared';
 import { db, schema } from '../db/client';
 import { REALTIME_GAMES } from '../realtime/games';
@@ -13,7 +13,7 @@ async function newJoinCode(): Promise<string> {
   for (let i = 0; i < 10; i++) {
     const code = String(100000 + (randomBytes(4).readUInt32BE(0) % 900000));
     const busy = await db.select({ id: schema.gameSessions.id }).from(schema.gameSessions)
-      .where(and(eq(schema.gameSessions.joinCode, code), eq(schema.gameSessions.status, 'waiting'), sql`${schema.gameSessions.createdAt} > ${since}`)).limit(1);
+      .where(and(eq(schema.gameSessions.joinCode, code), eq(schema.gameSessions.status, 'waiting'), gt(schema.gameSessions.createdAt, since))).limit(1);
     if (!busy.length) return code;
   }
   throw new Error("Kod yaratib bo'lmadi, qayta urinib ko'ring");
@@ -26,7 +26,7 @@ export async function findByJoinCode(raw: string) {
   const since = new Date(Date.now() - JOIN_CODE_TTL_MS);
   const [s] = await db.select({ id: schema.gameSessions.id, gameSlug: schema.gameSessions.gameSlug, createdBy: schema.gameSessions.createdBy })
     .from(schema.gameSessions)
-    .where(and(eq(schema.gameSessions.joinCode, code), eq(schema.gameSessions.status, 'waiting'), sql`${schema.gameSessions.createdAt} > ${since}`))
+    .where(and(eq(schema.gameSessions.joinCode, code), eq(schema.gameSessions.status, 'waiting'), gt(schema.gameSessions.createdAt, since)))
     .orderBy(desc(schema.gameSessions.createdAt)).limit(1);
   return s ?? null;
 }
