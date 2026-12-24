@@ -79,4 +79,31 @@ describe('realtime ws', () => {
     const r = await app.inject({ method: 'POST', url: '/api/sessions/join-code', headers: h, payload: { code: '000000' } });
     expect(r.statusCode).toBe(429);
   });
+
+  it('tasodifiy raqib: ikki kishi qidiradi → bitta duel, ikkalasi kirib o\'ynaydi', async () => {
+    const mm = (id: number, gameSlug = 'xo') => app.inject({ method: 'POST', url: '/api/matchmaking', headers: { authorization: `tma dev:${id}:M${id}` }, payload: { gameSlug } }).then((r) => r.json());
+    expect(await mm(980)).toMatchObject({ status: 'waiting', searching: 1 });
+    expect(await mm(980)).toMatchObject({ status: 'waiting', searching: 1 }); // qayta so'rov — navbatda bitta
+    const b = await mm(981);
+    expect(b).toMatchObject({ status: 'matched', gameSlug: 'xo', opponent: 'M980' });
+    const a = await mm(980);
+    expect(a).toMatchObject({ status: 'matched', sessionId: b.sessionId, opponent: 'M981' });
+    expect(await joinNow(981, b.sessionId)).toMatchObject({ status: 'active', players: 2 });
+    expect(await joinNow(980, a.sessionId)).toMatchObject({ status: 'active', players: 2 });
+  });
+
+  it('tasodifiy raqib: bekor qilish va yopilgan ilova navbatdan chiqadi; boshqa o\'yin navbati aralashmaydi', async () => {
+    const { findMatch, cancelMatch } = await import('../modules/matchmaking');
+    const { upsertUser } = await import('../modules/users');
+    for (const id of [990, 991, 992, 993, 994]) await upsertUser({ id, first_name: `U${id}` });
+    const t0 = 1_000_000;
+    expect(await findMatch({ id: 990, name: 'A' }, 'shashka', t0)).toMatchObject({ status: 'waiting' });
+    cancelMatch(990);
+    expect(await findMatch({ id: 991, name: 'B' }, 'shashka', t0 + 1000)).toMatchObject({ status: 'waiting', searching: 1 });
+    // B ilovani yopdi (so'rov kelmayapti) — 8 soniyadan keyin C uni olmaydi
+    expect(await findMatch({ id: 992, name: 'C' }, 'shashka', t0 + 10_000)).toMatchObject({ status: 'waiting', searching: 1 });
+    // boshqa o'yinni qidirayotgan bilan juftlanmaydi
+    expect(await findMatch({ id: 993, name: 'D' }, 'billiard', t0 + 11_000)).toMatchObject({ status: 'waiting', searching: 1 });
+    expect(await findMatch({ id: 994, name: 'E' }, 'shashka', t0 + 12_000)).toMatchObject({ status: 'matched', opponent: 'C' });
+  });
 });

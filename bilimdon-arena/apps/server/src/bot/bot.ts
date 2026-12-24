@@ -8,7 +8,7 @@ import { notifyPlayerJoined, sessionWebApp } from '../modules/invites';
 import { env, isAdmin } from '../config/env';
 import { db, schema } from '../db/client';
 import { getUser, upsertUser } from '../modules/users';
-import { registerReferral } from '../modules/referral';
+import { canBeReferred, registerReferral } from '../modules/referral';
 import { checkSubscription, type SubscriptionResult } from '../modules/subscription';
 import { getSetting } from '../modules/settings';
 import { createSession, getSession, setSessionMessage, openSessionForChat, cancelWaitingForChat } from '../modules/sessions';
@@ -170,7 +170,7 @@ export function createBot() {
   // ───────── /start (shaxsiy chat) ─────────
   bot.command('start', async (ctx) => {
     if (!ctx.from) return;
-    const { created } = await upsertUser(ctx.from);
+    const { user: startUser } = await upsertUser(ctx.from);
     const gp = parseGroupParam(ctx.match);
     if (gp !== null && ctx.chat.type === 'private') return payForGroup(ctx, gp);
     if (ctx.match === 'lic' && ctx.chat.type === 'private') return licenseMenu(ctx);
@@ -178,7 +178,8 @@ export function createBot() {
     const licM = /^lic_(\d+)$/.exec(ctx.match);
     if (licM && isGroup(ctx)) return bindHere(ctx, Number(licM[1]));
     const sp = parseStartParam(ctx.match);
-    if (sp.kind === 'referral') await registerReferral(sp.referrerId, ctx.from.id, created);
+    // global middleware foydalanuvchini allaqachon yaratgan bo'ladi — "yangimi" emas, "hali o'ynamaganmi" tekshiriladi
+    if (sp.kind === 'referral' && canBeReferred(startUser)) await registerReferral(sp.referrerId, ctx.from.id);
     if (!(await gate(ctx))) return;
     if (sp.kind === 'tournament' && ctx.chat.type === 'private') return playTournament(ctx, sp.id);
     if (sp.kind === 'session' && ctx.chat.type === 'private') {

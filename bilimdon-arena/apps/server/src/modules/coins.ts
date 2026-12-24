@@ -20,6 +20,29 @@ export async function changeCoins(opts: {
   const { userId, amount, reason, refType, refId, idempotencyKey } = opts;
   if (!Number.isInteger(amount) || amount === 0) throw new Error('amount butun va 0 dan farqli bo\'lishi kerak');
 
+  try {
+    return await applyCoins(opts);
+  } catch (e) {
+    // Bir xil kalit bilan ikki parallel so'rov: ikkalasi ham "takror yo'q" deb ko'radi, ikkinchisi unique xatoga uriladi
+    // (tranzaksiya to'liq bekor bo'ladi — balans o'zgarmaydi). Bu xato emas: "allaqachon berilgan" deb qaytaramiz.
+    if (idempotencyKey && isUniqueViolation(e)) {
+      const dup = await db.query.coinTransactions.findFirst({ where: eq(schema.coinTransactions.idempotencyKey, idempotencyKey) });
+      if (dup) return { balance: dup.balanceAfter, applied: false };
+    }
+    throw e;
+  }
+}
+
+/** Postgres 23505 (unique_violation) — drizzle xatoni `cause` ichiga o'raydi */
+function isUniqueViolation(e: unknown): boolean {
+  for (let x = e as { code?: string; cause?: unknown } | undefined, i = 0; x && i < 4; x = x.cause as typeof x, i++) {
+    if (x.code === '23505') return true;
+  }
+  return false;
+}
+
+async function applyCoins(opts: Parameters<typeof changeCoins>[0]): Promise<{ balance: number; applied: boolean }> {
+  const { userId, amount, reason, refType, refId, idempotencyKey } = opts;
   return db.transaction(async (tx) => {
     if (idempotencyKey) {
       const dup = await tx.query.coinTransactions.findFirst({ where: eq(schema.coinTransactions.idempotencyKey, idempotencyKey) });

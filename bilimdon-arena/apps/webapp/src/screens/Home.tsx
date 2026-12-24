@@ -11,13 +11,14 @@ const DUELS = ['shaxmat', 'shashka', 'billiard', 'xo'];
 import type { Overlay } from '../App';
 
 interface Live { online: number; sessions: { id: string; gameSlug: string; status: string }[] }
-interface Refs { invited: number; qualified: number; pending: { games: number; seconds: number }[] }
+interface Refs { invited: number; qualified: number; rewardCoins?: number; pending: { games: number; seconds: number }[] }
 
 export function Home({ me, open, goTab, onCoins }: { me: Me; open: (o: Overlay) => void; goTab: (t: 'groups') => void; onCoins: (coins: number) => void }) {
   const [quests, setQuests] = useState<Quest[]>([]);
   const [live, setLive] = useState<Live | null>(null);
   const [league, setLeague] = useState<LbRow[]>([]);
   const [refs, setRefs] = useState<Refs | null>(null);
+  const [copied, setCopied] = useState(false);
   const [qMsg, setQMsg] = useState('');
   const [busy, setBusy] = useState('');
   const claim = async (q: Quest) => {
@@ -145,9 +146,16 @@ export function Home({ me, open, goTab, onCoins }: { me: Me; open: (o: Overlay) 
         <div className="league">
           <span className="trophy" aria-hidden>🤝</span>
           <h3>Do'stlar ligasi</h3>
-          <p className="muted">{refs ? `${refs.qualified} / 5 do'st faollashgan` : '—'}</p>
-          <p className="fine">Bonus do'stingiz 3 ta o'yinni oxirigacha o'ynab, jami 3 daqiqa o'ynaganidan keyin beriladi.</p>
-          <button className="btn small" onClick={() => navigator.clipboard?.writeText(me.referralLink)}>Havolani nusxalash</button>
+          <p className="muted">{refs ? `${refs.qualified} ta do'st faollashgan${refs.pending.length ? `, ${refs.pending.length} ta kutilmoqda` : ''}` : '—'}</p>
+          {refs?.pending.slice(0, 3).map((p, i) => (
+            <p key={i} className="fine">⏳ Do'st {i + 1}: {Math.min(p.games, 3)}/3 o'yin, {Math.min(Math.floor(p.seconds / 60), 3)}/3 daqiqa</p>
+          ))}
+          <p className="fine">Har bir do'st uchun +{refs?.rewardCoins ?? 100} tanga; 3 do'stga yana +300 tanga, Sandiq va 1 kun Premium; 5 do'stga +500 tanga va 3 kun Premium. Do'stingiz 3 ta o'yinni oxirigacha o'ynagach beriladi.</p>
+          <button className="btn small primary" onClick={() => { haptic.tap(); openLink(`https://t.me/share/url?url=${encodeURIComponent(me.referralLink)}&text=${encodeURIComponent("Bilimdon Arena'da men bilan o'yna! Viktorina, shaxmat, shashka va boshqa o'yinlar 🎮")}`); }}>Do'stni taklif qilish</button>
+          <button className="btn small ghost" onClick={async () => {
+            const ok = await navigator.clipboard?.writeText(me.referralLink).then(() => true, () => false);
+            if (ok) { haptic.success(); setCopied(true); setTimeout(() => setCopied(false), 2000); } else openLink(`https://t.me/share/url?url=${encodeURIComponent(me.referralLink)}`);
+          }}>{copied ? '✓ Nusxalandi' : 'Havolani nusxalash'}</button>
         </div>
       </section>
 

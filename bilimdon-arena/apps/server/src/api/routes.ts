@@ -11,6 +11,7 @@ import { registerArcadeRoutes } from './arcade';
 import { checkSubscription } from '../modules/subscription';
 import { hasAppPremium } from '../modules/users';
 import { createSession, findByJoinCode, getSession, liveSessions } from '../modules/sessions';
+import { cancelMatch, findMatch, searchingCounts } from '../modules/matchmaking';
 import { top, weekKey, myGroups, globalRank } from '../modules/leaderboard';
 import { getDaily, guessDaily, useDailyHint } from '../modules/daily';
 import { changeCoins, InsufficientCoinsError } from '../modules/coins';
@@ -107,6 +108,25 @@ export async function registerRoutes(app: FastifyInstance) {
     const sub = await checkSubscription(tgApi, user.id, { isTgPremium: user.isTgPremium });
     if (!sub.ok) throw bad('Avval majburiy kanallarga obuna bo\'ling', 403);
     return { id: s.id, gameSlug: s.gameSlug };
+  });
+  // Tasodifiy raqib: mijoz ~2 soniyada so'raydi, topilganda sessiya id qaytadi
+  app.post('/api/matchmaking', async (req) => {
+    const { user } = await requireAuth(req);
+    const body = z.object({ gameSlug: z.string().max(40) }).parse(req.body);
+    const sub = await checkSubscription(tgApi, user.id, { isTgPremium: user.isTgPremium });
+    if (!sub.ok) throw bad('Avval majburiy kanallarga obuna bo\'ling', 403);
+    try {
+      return await findMatch({ id: user.id, name: user.firstName || "O'yinchi" }, body.gameSlug);
+    } catch (e) { throw bad((e as Error).message, 400); }
+  });
+  app.delete('/api/matchmaking', async (req) => {
+    const { user } = await requireAuth(req);
+    cancelMatch(user.id);
+    return { ok: true };
+  });
+  app.get('/api/matchmaking/counts', async (req) => {
+    await requireAuth(req);
+    return searchingCounts();
   });
   app.get('/api/sessions/live', async (req) => {
     await requireAuth(req);
@@ -253,7 +273,8 @@ export async function registerRoutes(app: FastifyInstance) {
   // ───────── Referal ─────────
   app.get('/api/referrals', async (req) => {
     const { user } = await requireAuth(req);
-    return { link: miniAppLink(env.BOT_USERNAME, env.MINIAPP_SHORT_NAME, { kind: 'referral', referrerId: user.id }), ...(await referralStats(user.id)) };
+    const { referralRewardCoins } = await getSetting('economy');
+    return { link: miniAppLink(env.BOT_USERNAME, env.MINIAPP_SHORT_NAME, { kind: 'referral', referrerId: user.id }), rewardCoins: referralRewardCoins, ...(await referralStats(user.id)) };
   });
 
   // ───────── Turnirlar ─────────

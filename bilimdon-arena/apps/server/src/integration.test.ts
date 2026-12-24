@@ -3,6 +3,7 @@
  * Tekshiriladi: referal anti-cheat, Stars to'lovining idempotentligi, balans, real-time X-O sessiyasi.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 
 process.env.DATABASE_URL = 'pglite://memory';
 process.env.BOT_TOKEN = '';
@@ -32,9 +33,9 @@ beforeAll(async () => { m = await load(); }, 30_000);
 describe('integratsiya', () => {
   it('referal: taslim/timeout hisoblanmaydi, 3 o\'yin + 3 daqiqadan keyin bonus', async () => {
     await m.users.upsertUser({ id: 1, first_name: 'Referrer' });
-    const { created } = await m.users.upsertUser({ id: 2, first_name: 'Dost' });
-    expect((await m.referral.registerReferral(1, 2, created)).ok).toBe(true);
-    expect((await m.referral.registerReferral(2, 2, true)).ok).toBe(false); // o'zini
+    await m.users.upsertUser({ id: 2, first_name: 'Dost' });
+    expect((await m.referral.registerReferral(1, 2)).ok).toBe(true);
+    expect((await m.referral.registerReferral(2, 2)).ok).toBe(false); // o'zini
 
     await m.referral.onGameFinishedForReferral(2, 'resign', 300);
     await m.referral.onGameFinishedForReferral(2, 'timeout', 300);
@@ -47,6 +48,42 @@ describe('integratsiya', () => {
     // takror chaqiruv qayta bonus bermaydi
     await m.referral.onGameFinishedForReferral(2, 'normal', 70);
     expect((await m.users.getUser(1))!.coins).toBe(100);
+  });
+
+  it('referal: guruhda yozgan (lekin o\'ynamagan) do\'st ham hisoblanadi; o\'ynagan eski akkaunt — yo\'q; xabarlar boradi; milestone o\'tkazib yuborilmaydi', async () => {
+    const sent: [number, string][] = [];
+    m.referral.referralNotify.send = async (chatId: number, text: string) => { sent.push([chatId, text]); };
+    await m.users.upsertUser({ id: 30, first_name: 'Taklifchi' });
+    // do'st botni avval guruhda ko'rgan: bazada bor, lekin hali o'ynamagan
+    await m.users.upsertUser({ id: 31, first_name: 'Guruhdan' });
+    expect((await m.referral.registerReferral(30, 31)).ok).toBe(true);
+    expect(sent.some(([c, t]) => c === 30 && /Guruhdan/.test(t))).toBe(true);
+    // ikkinchi marta (boshqa odam havolasi) — o'zgarmaydi
+    await m.users.upsertUser({ id: 39, first_name: 'Boshqa' });
+    expect((await m.referral.registerReferral(39, 31)).ok).toBe(false);
+    // allaqachon o'ynagan eski foydalanuvchi — referal bo'lmaydi
+    await m.users.upsertUser({ id: 32, first_name: 'Eski' });
+    await m.db.db.update(m.db.schema.users).set({ xp: 50 }).where(eq(m.db.schema.users.id, 32));
+    expect((await m.referral.registerReferral(30, 32)).ok).toBe(false);
+
+    // 31 + yana 3 do'st; 2 tasi bir vaqtda faollashsa ham 3-do'st bonusi beriladi
+    for (const id of [33, 34, 35]) { await m.users.upsertUser({ id, first_name: `D${id}` }); await m.referral.registerReferral(30, id); }
+    const play = async (id: number) => { for (let i = 0; i < 3; i++) await m.referral.onGameFinishedForReferral(id, 'normal', 70); };
+    await play(31);
+    await Promise.all([play(33), play(34)]);
+    const u = (await m.users.getUser(30))!;
+    expect(u.coins).toBe(3 * 100 + 300);
+    expect(u.premiumUntil).toBeTruthy();
+    expect(sent.some(([c, t]) => c === 30 && /\+100/.test(t))).toBe(true);
+    await play(35);
+    expect((await m.users.getUser(30))!.coins).toBe(4 * 100 + 300);
+  });
+
+  it('tanga: bir xil kalit bilan parallel 5 so\'rov — faqat bittasi yoziladi, qolganlari xatosiz "allaqachon"', async () => {
+    await m.users.upsertUser({ id: 40, first_name: 'Parallel' });
+    const res = await Promise.all(Array.from({ length: 5 }, () => m.coins.changeCoins({ userId: 40, amount: 70, reason: 'test', idempotencyKey: 'par:1' })));
+    expect(res.filter((r) => r.applied)).toHaveLength(1);
+    expect((await m.users.getUser(40))!.coins).toBe(70);
   });
 
   it('Stars to\'lovi idempotent va balans manfiy bo\'lmaydi', async () => {

@@ -433,3 +433,17 @@ button.coin-pill { font: inherit; color: inherit; cursor: pointer; }
 .code-input { width: 100%; box-sizing: border-box; margin: 10px 0; padding: 14px; border-radius: var(--radius-s); border: 1px solid var(--line); background: var(--surface); color: var(--text); font: 700 28px var(--display); letter-spacing: 6px; text-align: center; }
 .join-code { display: grid; justify-items: center; gap: 4px; margin: 6px 0 10px; padding: 12px; border-radius: var(--radius-s); border: 1px dashed var(--gold); }
 .join-code b { font: 700 32px var(--display); letter-spacing: 6px; color: var(--gold); }
+
+/* v8.7: tasodifiy raqib */
+.duel-pick { display: grid; gap: 12px; margin-top: 8px; }
+.duel-opt { display: flex; align-items: center; gap: 14px; width: 100%; padding: 16px; border-radius: var(--radius-s); border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.duel-opt > span:first-child { font-size: 30px; }
+.duel-opt > span:last-child { display: grid; gap: 2px; }
+.duel-opt b { font-size: 17px; }
+.duel-opt .muted { font-size: 13px; }
+.matching { display: grid; justify-items: center; gap: 10px; padding: 40px 12px; text-align: center; }
+.matching .big { font-size: 48px; }
+.radar { width: 84px; height: 84px; border-radius: 50%; border: 2px solid var(--tile); position: relative; animation: radar 1.6s ease-out infinite; }
+.radar::after { content: ''; position: absolute; inset: 30px; border-radius: 50%; background: var(--tile); }
+@keyframes radar { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--tile) 50%, transparent); } 100% { box-shadow: 0 0 0 28px transparent; } }
+@media (prefers-reduced-motion: reduce) { .radar { animation: none; } }

@@ -3,7 +3,7 @@ import { env, isAdmin } from '../config/env';
 import { verifyInitData, InitDataError, type VerifiedInitData } from '../auth/initData';
 import { upsertUser } from '../modules/users';
 import { parseStartParam } from '@bilimdon/shared';
-import { registerReferral } from '../modules/referral';
+import { canBeReferred, registerReferral } from '../modules/referral';
 
 export interface AuthContext {
   user: NonNullable<Awaited<ReturnType<typeof upsertUser>>['user']>;
@@ -24,9 +24,11 @@ export async function authenticate(raw: string): Promise<AuthContext> {
     init = verifyInitData(raw, env.BOT_TOKEN, env.INIT_DATA_MAX_AGE);
   }
   const { user, created } = await upsertUser(init.user, { fresh: true });
-  if (created) {
-    const sp = parseStartParam(init.startParam);
-    if (sp.kind === 'referral') await registerReferral(sp.referrerId, user.id, true);
+  // referal: do'st hali o'ynamagan bo'lsa (bot bor guruhda yozgan yoki botni avval ochgan bo'lsa ham)
+  const sp = parseStartParam(init.startParam);
+  if (sp.kind === 'referral' && canBeReferred(user)) {
+    const r = await registerReferral(sp.referrerId, user.id);
+    if (r.ok) user.referredBy = sp.referrerId;
   }
   return { user, init, created };
 }

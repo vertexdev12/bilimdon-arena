@@ -20,17 +20,80 @@ const BOT = (import.meta.env.VITE_BOT_USERNAME as string) || 'BilimdonArenaBot';
 const ICON: Record<string, [string, string]> = { xo: ['❌', '⭕'], shaxmat: ['♙', '♟'], shashka: ['⚪', '⚫'], billiard: ['🎱', '🎱'] };
 const fmt = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
-/** Duel: demo'da bot bilan, aks holda server sessiyasi yaratiladi va do'stga havola yuboriladi. */
+/** Duel: avval tanlov — tasodifiy raqib yoki do'st (havola/kod). Demo'da bot bilan. */
 export function Duel({ gameSlug, onGames, onNew }: { gameSlug: string } & EndActions) {
+  const [mode, setMode] = useState<'pick' | 'friend' | 'random'>('pick');
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => {
-    if (isDemo) return;
+    if (isDemo || mode !== 'friend') return;
     api<{ id: string }>('/api/sessions', { method: 'POST', body: { gameSlug } }).then((r) => setSessionId(r.id)).catch((e) => setErr(e.message));
-  }, [gameSlug]);
+  }, [gameSlug, mode]);
   if (isDemo) return gameSlug === 'xo' ? <XoVsBot /> : gameSlug === 'shashka' ? <DraughtsVsBot /> : gameSlug === 'billiard' ? <BilliardVsBot /> : <ChessVsBot onGames={onGames} />;
   if (err) return <p className="error">{err}</p>;
-  return sessionId ? <OnlineGame sessionId={sessionId} gameSlug={gameSlug} onGames={onGames} onNew={onNew} /> : <p className="muted">Sessiya yaratilmoqda…</p>;
+  if (sessionId) return <OnlineGame sessionId={sessionId} gameSlug={gameSlug} onGames={onGames} onNew={onNew} />;
+  if (mode === 'random') return <RandomMatch gameSlug={gameSlug} onMatched={setSessionId} onCancel={() => setMode('pick')} />;
+  if (mode === 'friend') return <p className="muted">Sessiya yaratilmoqda…</p>;
+  return (
+    <div className="duel-pick">
+      <p className="muted">Kim bilan o'ynaysiz?</p>
+      <button className="duel-opt" onClick={() => { haptic.tap(); setMode('random'); }}>
+        <span aria-hidden>🎲</span>
+        <span><b>Tasodifiy raqib</b><span className="muted">Hozir qidirayotgan o'yinchi bilan</span></span>
+      </button>
+      <button className="duel-opt" onClick={() => { haptic.tap(); setMode('friend'); }}>
+        <span aria-hidden>👥</span>
+        <span><b>Do'st bilan</b><span className="muted">Havola yoki 6 xonali kod orqali</span></span>
+      </button>
+    </div>
+  );
+}
+
+/** Tasodifiy raqib qidirish: server ~2 soniyada so'raladi; topilganda sessiyaga o'tadi */
+function RandomMatch({ gameSlug, onMatched, onCancel }: { gameSlug: string; onMatched: (id: string) => void; onCancel: () => void }) {
+  const [info, setInfo] = useState<{ waitedSec: number; searching: number } | null>(null);
+  const [opp, setOpp] = useState<string | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const r = await api<{ status: 'waiting'; waitedSec: number; searching: number } | { status: 'matched'; sessionId: string; opponent: string }>(
+          '/api/matchmaking', { method: 'POST', body: { gameSlug } });
+        if (stop) return;
+        if (r.status === 'matched') {
+          stop = true;
+          haptic.success();
+          setOpp(r.opponent);
+          setTimeout(() => onMatched(r.sessionId), 900);
+          return;
+        }
+        setInfo(r); setErr('');
+      } catch (e) {
+        if (stop) return;
+        setErr((e as Error).message);
+      }
+      timer = setTimeout(poll, 2000);
+    };
+    void poll();
+    return () => {
+      clearTimeout(timer);
+      if (!stop) { stop = true; void api('/api/matchmaking', { method: 'DELETE' }).catch(() => {}); }
+    };
+  }, [gameSlug]);
+  if (opp) return <div className="matching found"><span className="big" aria-hidden>⚔️</span><b>Raqib topildi: {opp}</b><span className="muted">O'yin boshlanmoqda…</span></div>;
+  const w = info?.waitedSec ?? 0;
+  return (
+    <div className="matching" role="status">
+      <span className="radar" aria-hidden />
+      <b>Raqib qidirilmoqda…</b>
+      <span className="muted">{Math.floor(w / 60)}:{String(w % 60).padStart(2, '0')}</span>
+      {w >= 30 && <p className="fine center-text">Hozir bu o'yinni boshqa hech kim qidirmayapti. Kutib turing yoki do'stingizni chaqiring.</p>}
+      {err && <p className="error" role="alert">{err}</p>}
+      <button className="btn ghost" onClick={onCancel}>Bekor qilish</button>
+    </div>
+  );
 }
 
 export function OnlineGame({ sessionId, gameSlug, spectate = false, onGames, onNew }: { sessionId: string; gameSlug: string; spectate?: boolean } & EndActions) {
