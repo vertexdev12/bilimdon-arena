@@ -28,16 +28,8 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
 }
 
 export const wsUrl = () => {
-  const rawBase =
-    (import.meta.env.VITE_WS_URL as string | undefined)?.trim() ||
-    API.replace(/^http(s?):\/\//i, (_, s) => (s ? 'wss://' : 'ws://'));
-
-  const normalized = rawBase
-    .replace(/\/+$/, '')
-    .replace(/\/ws$/i, '');
-
-  const sep = normalized.includes('?') ? '&' : '?';
-  return `${normalized}/ws${sep}initData=${encodeURIComponent(auth)}`;
+  const base = (import.meta.env.VITE_WS_URL as string | undefined) || API.replace(/^http/, 'ws');
+  return `${base}/ws?initData=${encodeURIComponent(auth)}`;
 };
 
 // ───────── Javob turlari ─────────

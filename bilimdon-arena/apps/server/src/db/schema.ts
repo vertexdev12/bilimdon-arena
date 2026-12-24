@@ -131,10 +131,12 @@ export const gameSessions = pgTable('game_sessions', {
   endReason: text('end_reason'), // normal | resign | timeout | abandoned | draw_agreed
   winnerUserId: tgId('winner_user_id'),
   state: jsonb('state'),
+  /** 6 xonali qo'shilish kodi (havola o'rniga kod aytib qo'shilish uchun); faqat kutilayotgan o'yinda ishlaydi */
+  joinCode: text('join_code'),
   startedAt: timestamp('started_at', { withTimezone: true }),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
   createdAt: createdAt(),
-}, (t) => [index('game_sessions_status_idx').on(t.status), index('game_sessions_chat_idx').on(t.chatId), index('game_sessions_creator_idx').on(t.createdBy, t.status)]);
+}, (t) => [index('game_sessions_status_idx').on(t.status), index('game_sessions_join_code_idx').on(t.joinCode), index('game_sessions_chat_idx').on(t.chatId), index('game_sessions_creator_idx').on(t.createdBy, t.status)]);
 
 export const sessionPlayers = pgTable('session_players', {
   sessionId: text('session_id').notNull().references(() => gameSessions.id, { onDelete: 'cascade' }),

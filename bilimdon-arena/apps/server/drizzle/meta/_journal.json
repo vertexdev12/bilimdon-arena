@@ -36,6 +36,13 @@
       "when": 1798024305865,
       "tag": "0004_licenses_tasks_attempts",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798125000000,
+      "tag": "0005_session_join_code",
+      "breakpoints": true
     }
   ]
 }

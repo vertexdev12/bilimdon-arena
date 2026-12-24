@@ -4,6 +4,33 @@ import { getGame } from '@bilimdon/shared';
 import { db, schema } from '../db/client';
 import { REALTIME_GAMES } from '../realtime/games';
 
+/** Kod amal qilish muddati: shu vaqtdan eski kutilayotgan o'yinga kod bilan kirib bo'lmaydi */
+export const JOIN_CODE_TTL_MS = 30 * 60_000;
+
+/** Kutilayotgan o'yinlar orasida takrorlanmaydigan 6 xonali kod */
+async function newJoinCode(): Promise<string> {
+  const since = new Date(Date.now() - JOIN_CODE_TTL_MS);
+  for (let i = 0; i < 10; i++) {
+    const code = String(100000 + (randomBytes(4).readUInt32BE(0) % 900000));
+    const busy = await db.select({ id: schema.gameSessions.id }).from(schema.gameSessions)
+      .where(and(eq(schema.gameSessions.joinCode, code), eq(schema.gameSessions.status, 'waiting'), sql`${schema.gameSessions.createdAt} > ${since}`)).limit(1);
+    if (!busy.length) return code;
+  }
+  throw new Error("Kod yaratib bo'lmadi, qayta urinib ko'ring");
+}
+
+/** Kod bo'yicha kutilayotgan o'yinni topish (kod bilan qo'shilish) */
+export async function findByJoinCode(raw: string) {
+  const code = raw.replace(/\D/g, '');
+  if (code.length !== 6) return null;
+  const since = new Date(Date.now() - JOIN_CODE_TTL_MS);
+  const [s] = await db.select({ id: schema.gameSessions.id, gameSlug: schema.gameSessions.gameSlug, createdBy: schema.gameSessions.createdBy })
+    .from(schema.gameSessions)
+    .where(and(eq(schema.gameSessions.joinCode, code), eq(schema.gameSessions.status, 'waiting'), sql`${schema.gameSessions.createdAt} > ${since}`))
+    .orderBy(desc(schema.gameSessions.createdAt)).limit(1);
+  return s ?? null;
+}
+
 /** start_param uchun qisqa, taxmin qilib bo'lmaydigan id (10 belgi, base64url). */
 export const newSessionId = () => randomBytes(8).toString('base64url').slice(0, 10);
 
@@ -23,7 +50,7 @@ export async function createSession(opts: { gameSlug: string; creatorId: number;
   const state = rt.init(Date.now());
   await db.insert(schema.gameSessions).values({
     id, gameSlug: opts.gameSlug, chatId: opts.chatId ?? null, createdBy: opts.creatorId,
-    tournamentId: opts.tournamentId, status: 'waiting', state,
+    tournamentId: opts.tournamentId, status: 'waiting', state, joinCode: await newJoinCode(),
   });
   // Yaratuvchi darhol 1-o'rinni egallaydi: havolani bosgan birinchi odam — raqib, qolganlar kuzatuvchi
   await db.insert(schema.sessionPlayers).values({ sessionId: id, userId: opts.creatorId, seat: 0 }).onConflictDoNothing();

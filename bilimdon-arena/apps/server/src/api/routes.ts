@@ -10,7 +10,7 @@ import { registerAdminRoutes } from './admin';
 import { registerArcadeRoutes } from './arcade';
 import { checkSubscription } from '../modules/subscription';
 import { hasAppPremium } from '../modules/users';
-import { createSession, getSession, liveSessions } from '../modules/sessions';
+import { createSession, findByJoinCode, getSession, liveSessions } from '../modules/sessions';
 import { top, weekKey, myGroups, globalRank } from '../modules/leaderboard';
 import { getDaily, guessDaily, useDailyHint } from '../modules/daily';
 import { changeCoins, InsufficientCoinsError } from '../modules/coins';
@@ -80,13 +80,33 @@ export async function registerRoutes(app: FastifyInstance) {
   });
 
   // ───────── Sessiyalar / Lobbi ─────────
+  /** kodni taxmin qilib topishga qarshi: 10 daqiqada 10 ta noto'g'ri urinish */
+  const codeFails = new Map<number, { n: number; at: number }>();
   app.post('/api/sessions', async (req) => {
     const { user } = await requireAuth(req);
     const body = z.object({ gameSlug: z.string() }).parse(req.body);
     const sub = await checkSubscription(tgApi, user.id, { isTgPremium: user.isTgPremium });
     if (!sub.ok) throw bad('Avval majburiy kanallarga obuna bo\'ling', 403);
     const id = await createSession({ gameSlug: body.gameSlug, creatorId: user.id });
-    return { id, shareLink: miniAppLink(env.BOT_USERNAME, env.MINIAPP_SHORT_NAME, { kind: 'session', sessionId: id }) };
+    const s = await getSession(id);
+    return { id, joinCode: s?.joinCode ?? null, shareLink: miniAppLink(env.BOT_USERNAME, env.MINIAPP_SHORT_NAME, { kind: 'session', sessionId: id }) };
+  });
+  // Kod bilan qo'shilish: 6 xonali kod → sessiya (keyin odatdagidek WebSocket orqali o'rindiqqa o'tiriladi)
+  app.post('/api/sessions/join-code', async (req) => {
+    const { user } = await requireAuth(req);
+    const body = z.object({ code: z.string().max(20) }).parse(req.body);
+    const now = Date.now();
+    const f = codeFails.get(user.id);
+    if (f && now - f.at < 10 * 60_000 && f.n >= 10) throw bad("Ko'p noto'g'ri urinish. 10 daqiqadan keyin qayta urinib ko'ring.", 429);
+    const s = await findByJoinCode(body.code);
+    if (!s) {
+      if (codeFails.size > 50_000) codeFails.clear();
+      codeFails.set(user.id, f && now - f.at < 10 * 60_000 ? { n: f.n + 1, at: f.at } : { n: 1, at: now });
+      throw bad("Kod topilmadi yoki o'yin allaqachon boshlangan", 404);
+    }
+    const sub = await checkSubscription(tgApi, user.id, { isTgPremium: user.isTgPremium });
+    if (!sub.ok) throw bad('Avval majburiy kanallarga obuna bo\'ling', 403);
+    return { id: s.id, gameSlug: s.gameSlug };
   });
   app.get('/api/sessions/live', async (req) => {
     await requireAuth(req);

@@ -37,7 +37,7 @@ export function OnlineGame({ sessionId, gameSlug, spectate = false, onGames, onN
   const { snap, error, me, send } = useSession(sessionId, spectate);
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 500); return () => clearInterval(t); }, []);
-  if (!snap) return <p className="muted">Ulanmoqda…</p>;
+  if (!snap) return error ? <p className="error">{error}</p> : <p className="muted">Ulanmoqda…</p>;
 
   const mySeat = snap.players.find((p) => p.userId === me)?.seat ?? null;
   const isPlayer = mySeat !== null;
@@ -107,15 +107,22 @@ export function OnlineGame({ sessionId, gameSlug, spectate = false, onGames, onN
       </div>
       {board}
       <p className="status" role="status">
-        {snap.status === 'waiting' && 'Raqib kutilmoqda. Havolani do\'stingizga yuboring.'}
+        {snap.status === 'waiting' && (snap.joinCode ? 'Raqib kutilmoqda. Do\'stingizga kodni ayting yoki havolani yuboring.' : 'Raqib kutilmoqda. Havolani do\'stingizga yuboring.')}
         {snap.status === 'active' && (isPlayer ? (mySeat === turnSeat ? 'Sizning navbatingiz' : 'Raqib o\'ylamoqda') : `Kuzatuvchi rejimi, ${snap.spectators} kishi kuzatmoqda`)}
         {snap.status === 'finished' && (winnerName ? `G'olib: ${winnerName}` : 'Durang')}
       </p>
+      {snap.status === 'waiting' && snap.joinCode && (
+        <div className="join-code">
+          <span className="muted">Qo'shilish kodi</span>
+          <b aria-label={`Kod ${snap.joinCode.split('').join(' ')}`}>{snap.joinCode.slice(0, 3)} {snap.joinCode.slice(3)}</b>
+          <span className="fine">Do'stingiz: O'yinlar → «🔢 Kod bilan qo'shilish»</span>
+        </div>
+      )}
       {billiardNote && snap.status === 'active' && <p className="fine center-text">{billiardNote}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {outcome && <GameOver outcome={outcome} detail={detail} reason={snap.result?.reason} winnerName={winnerName} onGames={onGames} onNew={onNew} />}
       <div className="actions">
-        {snap.status === 'waiting' && <button className="btn primary" onClick={() => openLink(`https://t.me/share/url?url=${encodeURIComponent(share)}&text=${encodeURIComponent(`${getGame(gameSlug)?.title} o'ynaymizmi?`)}`)}>Do'stni chaqirish</button>}
+        {snap.status === 'waiting' && <button className="btn primary" onClick={() => openLink(`https://t.me/share/url?url=${encodeURIComponent(share)}&text=${encodeURIComponent(`${getGame(gameSlug)?.title} o'ynaymizmi?${snap.joinCode ? ` Kod: ${snap.joinCode}` : ''}`)}`)}>Do'stni chaqirish</button>}
         {snap.status === 'active' && isPlayer && <>
           <button className="btn ghost" onClick={() => send({ t: 'resign', sessionId })}>Taslim bo'lish</button>
           {gameSlug === 'shaxmat' && (drawOffer && drawOffer !== me

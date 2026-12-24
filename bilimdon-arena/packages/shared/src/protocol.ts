@@ -29,6 +29,8 @@ export interface SessionSnapshot {
   state: XoState | ChessPublicState | null;
   result?: { winnerUserId: number | null; reason: string } | null;
   serverTime: number;
+  /** raqib kutilayotganda: do'st shu 6 xonali kod bilan qo'shiladi */
+  joinCode?: string | null;
 }
 
 export type ClientMsg =

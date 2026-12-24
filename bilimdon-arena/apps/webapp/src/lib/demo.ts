@@ -233,6 +233,7 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
           timing: { answerSec: { quiz: 3, bayroq: 3, matematika: 3, soz: 3, maqol: 3, emoji: 3, ugc: 3 }, pauseSec: 3, voteSec: 12, soztopSec: 120, zanjirTurnSec: 20, zanjirJoinSec: 40 } };
       case '/api/payments/invoice': throw new Error("Stars to'lovi faqat Telegram ichida ishlaydi");
       case '/api/sessions': throw new Error("Onlayn duel uchun backend kerak. Demo'da bot bilan o'ynang.");
+      case '/api/sessions/join-code': throw new Error("Kod topilmadi yoki o'yin allaqachon boshlangan");
       default:
         if (p.startsWith('/api/games/') && p.endsWith('/favorite')) {
           const slug = p.split('/')[3]!;
