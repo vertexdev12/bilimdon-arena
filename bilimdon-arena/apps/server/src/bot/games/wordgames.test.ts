@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SozTop } from './soztop';
 import { Zanjir } from './zanjir';
-import { chainLetter, cleanWord, dictionary, firstLetter } from '../../modules/wordbank';
+import { chainLetter, cleanWord, dictionary, firstLetter, isProperName } from '../../modules/wordbank';
 
 // bazasiz: faqat ichki lug'at (admin so'zlari integratsion testda)
 const isKnownWord = async (w: string) => dictionary().has(cleanWord(w));
@@ -90,6 +90,45 @@ describe("So'z zanjiri", () => {
     expect(chainLetter('qush')).toBe('sh');
     expect(chainLetter("tog'")).toBe("g'");
     expect(chainLetter('ming')).toBe('g'); // ng bilan so'z boshlanmaydi
+  });
+
+  it("kengaytirilgan lug'at: umumiy so'zlar, ismlar, joy nomlari, kirill yozuvi", async () => {
+    expect(dictionary().size).toBeGreaterThan(100_000);
+    for (const w of ['kitob', "do'kon", 'velosiped', 'dilnoza', 'nodira', 'sardor', 'toshkent', "farg'ona", 'samarqand', 'Aziza', 'Oʻrik', 'G‘isht']) {
+      expect(await isKnownWord(w), w).toBe(true);
+    }
+    expect(isProperName('Dilnoza')).toBe(true);
+    expect(isProperName('kitob')).toBe(false);
+    // kirillcha yozsa ham
+    expect(cleanWord('Ўрик')).toBe("o'rik");
+    expect(cleanWord('ғишт')).toBe("g'isht");
+    expect(cleanWord('Шаҳар')).toBe('shahar');
+    expect(cleanWord('Ер')).toBe('yer');
+    expect(cleanWord('лекин')).toBe('lekin');
+    expect(cleanWord("маъно")).toBe("ma'no");
+    expect(await isKnownWord('Китоб')).toBe(true);
+    expect(firstLetter('Чой')).toBe('ch');
+  });
+
+  it("noma'lum so'z adminga yuboriladi, takror so'z qabul qilinmaydi (kirillcha bo'lsa ham)", async () => {
+    const f = fake();
+    const misses: string[] = [];
+    const g = new Zanjir({
+      transport: f.transport, isKnownWord, isProperName, starterWord: () => 'olma', onUnknownWord: (_c, w) => misses.push(w),
+      timing: async () => ({ turnMs: 20_000, joinMs: 30_000 }), onFinish: async () => {},
+    });
+    await g.start(-1, u(1));
+    const t = tokenOf(f.sent[0]!);
+    await g.button(-1, u(2), `zj:${t}:join`);
+    await g.button(-1, u(1), `zj:${t}:go`);
+    await g.answerText(-1, u(1), 'abrakadabraxon');
+    expect(f.last()).toContain('adminga yuborildi');
+    expect(misses).toEqual(['abrakadabraxon']);
+    await g.answerText(-1, u(1), 'Aziza'); // ism
+    expect(f.sent[f.sent.length - 2]!.html).toContain('ism/joy nomi');
+    await g.answerText(-1, u(2), 'Азиза'); // o'sha so'z kirillchada — takror
+    expect(f.last()).toContain('allaqachon aytilgan');
+    await g.finish(-1);
   });
 
   it('turns, validation, elimination on timeout and a single winner', async () => {

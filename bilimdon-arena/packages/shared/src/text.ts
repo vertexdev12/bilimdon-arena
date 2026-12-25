@@ -30,3 +30,31 @@ export function splitUzLetters(word: string): string[] {
   }
   return out;
 }
+
+// ───────── Kirill → lotin (o'zbek imlosi qoidalari bilan) ─────────
+const CYR: Record<string, string> = {
+  а: 'a', б: 'b', в: 'v', г: 'g', ғ: "g'", д: 'd', ж: 'j', з: 'z', и: 'i', й: 'y', к: 'k', қ: 'q', л: 'l', м: 'm',
+  н: 'n', о: 'o', ў: "o'", п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'x', ҳ: 'h', ч: 'ch', ш: 'sh', щ: 'sh',
+  ъ: "'", ь: '', ы: 'i', э: 'e', ё: 'yo', ю: 'yu', я: 'ya',
+};
+const CYR_VOWEL = /[аеёиоуўэюяaeiou]/i;
+
+/**
+ * O'zbek kirill matnini lotinga o'giradi (o'yinchi kirillcha yozsa ham so'z qabul qilinsin).
+ * е — so'z boshida va unlidan keyin "ye", aks holda "e"; ц — so'z boshida "s", unlidan keyin "ts".
+ */
+export function cyrToLat(input: string): string {
+  const s = input.toLowerCase();
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    const prev = i > 0 ? s[i - 1]! : '';
+    const atStart = !prev || !/[\p{L}']/u.test(prev);
+    if (c === 'е') out += atStart || CYR_VOWEL.test(prev) || prev === 'ъ' || prev === 'ь' ? 'ye' : 'e';
+    else if (c === 'ц') out += atStart || !CYR_VOWEL.test(prev) ? 's' : 'ts';
+    else out += CYR[c] ?? c;
+  }
+  return out;
+}
+
+export const hasCyrillic = (s: string) => /[\u0400-\u04FF]/.test(s);

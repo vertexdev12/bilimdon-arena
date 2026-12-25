@@ -228,6 +228,22 @@ describe("admin so'zlari", () => {
     await m.words.deleteCustomWord(list[0]!.id);
     expect((await m.words.soztopPool()).some((w) => w.word === 'kosmik kema')).toBe(false);
   });
+  it("lug'atda topilmagan so'zlar yig'iladi, admin tasdiqlasa qabul qilinadi", async () => {
+    await m.words.recordMiss('Qizilqumchik', -100);
+    await m.words.recordMiss('qizilqumchik', -101);
+    await m.words.recordMiss('xatoo-so-z', -100); // noto'g'ri shakl — yozilmaydi
+    await m.words.recordMiss('yolg‘onchikboy', -100);
+    // parallel yozuvlar ham bitta qatorga tushadi
+    await Promise.all(Array.from({ length: 5 }, () => m.words.recordMiss("yolg'onchikboy", -100)));
+    const list = await m.words.listMisses();
+    expect(list.map((x) => [x.word, x.count])).toEqual([["yolg'onchikboy", 6], ['qizilqumchik', 2]]);
+    const r = await m.words.resolveMisses(['qizilqumchik'], true, 1);
+    expect(r.added).toBe(1);
+    expect(await m.words.isKnownWord('Qizilqumchik')).toBe(true);
+    await m.words.resolveMisses(["yolg'onchikboy"], false, 1);
+    expect(await m.words.isKnownWord("yolg'onchikboy")).toBe(false);
+    expect(await m.words.listMisses()).toEqual([]);
+  });
 });
 
 describe('shashka va billiard sessiyalari', () => {

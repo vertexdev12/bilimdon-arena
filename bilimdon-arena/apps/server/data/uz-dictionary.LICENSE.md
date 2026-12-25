@@ -1,9 +1,15 @@
-# uz-dictionary.txt
+# So'z zanjiri lug'ati
 
-So'z zanjiri o'yinida so'zlarni tekshirish uchun o'zbekcha so'zlar ro'yxati (~30 000 so'z, lug'at shaklida).
+So'z zanjiri o'yinida so'zlarni tekshirish uchun ro'yxatlar (jami ~106 ming so'z). Fayllar
+`scripts/build-dictionary.ts` bilan yig'ilgan; lotin yozuviga avtomatik o'girilgan.
 
-Manba: https://github.com/kaharjan/uzb-dict-words (kirill yozuvidagi `words_list.txt`),
-lotin yozuviga avtomatik o'girilgan. Asl ro'yxat **GNU GPL v3.0** litsenziyasi ostida tarqatiladi —
-shu fayl ham o'sha litsenziya shartlariga bo'ysunadi. Litsenziya matni: https://www.gnu.org/licenses/gpl-3.0.html
+| Fayl | Mazmuni | Manba | Litsenziya |
+|---|---|---|---|
+| `uz-dictionary.txt` | ~30 ming so'z (lug'at shaklida) | https://github.com/kaharjan/uzb-dict-words | GNU GPL v3.0 |
+| `uz-words-extra.txt` | ~64 ming qo'shimcha so'z | https://github.com/u2b3k/uz-hunspell (`uz_UZ.dic`, faqat kichik harfli so'zlar) va https://github.com/kodchi/uzbek-words (kirill yozuvidan o'girilgan) | GNU GPL v3.0 / GNU GPL v2.0 |
+| `uz-names.txt` | ~12 ming ism va joy nomi | https://github.com/Lochinbekov/uzbek-names (ismlar), davlat/poytaxt nomlari (`src/content/countries.ts`), O'zbekiston viloyat va shaharlari | MIT (ismlar) |
 
-Lug'atda yo'q so'zlarni admin paneldan qo'shish mumkin (ular bazada saqlanadi, bu fayl o'zgarmaydi).
+GPL litsenziyalari matni: https://www.gnu.org/licenses/ . Har bir fayl o'z manbasining litsenziya shartlariga bo'ysunadi.
+
+Lug'atda yo'q so'zlarni admin paneldan qo'shish mumkin; o'yinchilar aytgan, lug'atda topilmagan so'zlar
+admin panelda "Lug'atda topilmagan so'zlar" ro'yxatiga tushadi (ular bazada saqlanadi, bu fayllar o'zgarmaydi).

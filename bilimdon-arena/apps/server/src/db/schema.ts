@@ -103,6 +103,15 @@ export const gameWords = pgTable('game_words', {
   createdAt: createdAt(),
 }, (t) => [uniqueIndex('game_words_uq').on(t.game, t.word)]);
 
+/** So'z zanjirida lug'atda topilmagan so'zlar: admin ko'rib chiqib bir bosishda lug'atga qo'shadi */
+export const wordMisses = pgTable('word_misses', {
+  game: text('game').notNull(),
+  word: text('word').notNull(),
+  count: integer('count').notNull().default(1),
+  lastChatId: tgId('last_chat_id'),
+  lastAt: timestamp('last_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.game, t.word] }), index('word_misses_count_idx').on(t.game, t.count)]);
+
 export const appSettings = pgTable('app_settings', {
   key: text('key').primaryKey(),
   value: jsonb('value').notNull(),

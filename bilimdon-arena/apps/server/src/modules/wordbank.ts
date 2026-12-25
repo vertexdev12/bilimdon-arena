@@ -5,8 +5,8 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { desc, eq } from 'drizzle-orm';
-import { normalizeUz, splitUzLetters } from '@bilimdon/shared';
+import { and, desc, eq, sql } from 'drizzle-orm';
+import { cyrToLat, hasCyrillic, normalizeUz, splitUzLetters } from '@bilimdon/shared';
 import { db, schema } from '../db/client';
 import { KROKODIL_WORDS } from '../content/krokodil';
 
@@ -14,35 +14,48 @@ export const WORD_GAMES = ['soztop', 'zanjir'] as const;
 export type WordGame = (typeof WORD_GAMES)[number];
 
 /** So'zni taqqoslash shakli: kichik harf, yagona apostrof, chetidagi tinish belgilarisiz */
-export const cleanWord = (w: string) => normalizeUz(w).replace(/^[^a-z']+|[^a-z']+$/g, '');
+export const cleanWord = (w: string) => normalizeUz(hasCyrillic(w) ? cyrToLat(w) : w).replace(/^[^a-z']+|[^a-z']+$/g, '');
 
-// ───────── Lug'at (uz-dictionary.txt, ~30 ming so'z) ─────────
+// ───────── Lug'at: asosiy (~30 ming) + qo'shimcha (~64 ming) + ismlar va joy nomlari (~12 ming) ─────────
+// Fayllar scripts/build-dictionary.ts bilan yig'ilgan (manbalar va litsenziyalar: data/*.LICENSE.md)
+const DICT_FILES = ['uz-dictionary.txt', 'uz-words-extra.txt', 'uz-names.txt'] as const;
 let dict: Set<string> | null = null;
-function dictionaryFile() {
+let names: Set<string> | null = null;
+function dataDir() {
   const here = dirname(fileURLToPath(import.meta.url));
   const candidates = [join(process.cwd(), 'data'), join(process.cwd(), 'apps/server/data'), join(here, '../data'), join(here, '../../data')];
-  for (const d of candidates) if (existsSync(join(d, 'uz-dictionary.txt'))) return join(d, 'uz-dictionary.txt');
-  return null;
+  return candidates.find((d) => existsSync(join(d, DICT_FILES[0]))) ?? null;
 }
+const readWords = (dir: string, f: string) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8').split('\n').map(cleanWord).filter(Boolean) : []);
 export function dictionary(): Set<string> {
   if (dict) return dict;
-  const f = dictionaryFile();
-  dict = new Set(f ? readFileSync(f, 'utf8').split('\n').map(cleanWord).filter(Boolean) : []);
-  if (!f) console.warn("[wordbank] uz-dictionary.txt topilmadi — So'z zanjiri faqat admin qo'shgan so'zlarni biladi");
+  const dir = dataDir();
+  if (!dir) {
+    console.warn("[wordbank] lug'at fayllari topilmadi — So'z zanjiri faqat admin qo'shgan so'zlarni biladi");
+    return (dict = new Set());
+  }
+  const nm = readWords(dir, 'uz-names.txt');
+  names = new Set(nm);
+  dict = new Set([...readWords(dir, 'uz-dictionary.txt'), ...readWords(dir, 'uz-words-extra.txt'), ...nm]);
   return dict;
 }
+/** ism yoki joy nomimi (javob xabarida belgilash uchun) */
+export const isProperName = (w: string) => { dictionary(); return !!names?.has(cleanWord(w)); };
 
 // ───────── Admin qo'shgan so'zlar (30 s kesh) ─────────
-const cache = new Map<WordGame, { at: number; words: string[] }>();
-async function customWords(game: WordGame) {
+const cache = new Map<WordGame, { at: number; words: string[]; set: Set<string> }>();
+async function customWordsEntry(game: WordGame) {
   const c = cache.get(game);
-  if (c && Date.now() - c.at < 30_000) return c.words;
+  if (c && Date.now() - c.at < 30_000) return c;
   const rows = await db.select({ word: schema.gameWords.word }).from(schema.gameWords).where(eq(schema.gameWords.game, game));
   const words = rows.map((r) => r.word);
-  cache.set(game, { at: Date.now(), words });
-  return words;
+  const e = { at: Date.now(), words, set: new Set(words) };
+  cache.set(game, e);
+  return e;
 }
-
+async function customWords(game: WordGame) {
+  return (await customWordsEntry(game)).words;
+}
 export const builtInCount = (game: WordGame) => (game === 'soztop' ? KROKODIL_WORDS.length : dictionary().size);
 
 export function listCustomWords(game: WordGame, limit = 500) {
@@ -81,7 +94,30 @@ export async function soztopPool(): Promise<{ word: string; topic: string }[]> {
 // ───────── So'z zanjiri ─────────
 export async function isKnownWord(word: string) {
   const w = cleanWord(word);
-  return dictionary().has(w) || (await customWords('zanjir')).includes(w);
+  return dictionary().has(w) || (await customWordsEntry('zanjir')).set.has(w);
+}
+
+// ───────── Lug'atda topilmagan so'zlar (admin ko'rib chiqadi) ─────────
+/** O'yinchi aytgan, lug'atda yo'q so'z: sanog'i oshadi (eng ko'p aytilganlari ro'yxat boshida) */
+export async function recordMiss(word: string, chatId: number) {
+  const w = cleanWord(word);
+  if (!/^[a-z']+(-[a-z']+)?$/.test(w) || w.length < 2 || w.length > 30) return;
+  await db.insert(schema.wordMisses).values({ game: 'zanjir', word: w, lastChatId: chatId })
+    .onConflictDoUpdate({ target: [schema.wordMisses.game, schema.wordMisses.word], set: { count: sql`${schema.wordMisses.count} + 1`, lastChatId: chatId, lastAt: new Date() } });
+}
+
+export function listMisses(limit = 200) {
+  return db.select({ word: schema.wordMisses.word, count: schema.wordMisses.count, lastAt: schema.wordMisses.lastAt })
+    .from(schema.wordMisses).where(eq(schema.wordMisses.game, 'zanjir'))
+    .orderBy(desc(schema.wordMisses.count), desc(schema.wordMisses.lastAt)).limit(limit);
+}
+
+/** Admin: topilmagan so'zlarni lug'atga qo'shadi (approve) yoki ro'yxatdan olib tashlaydi */
+export async function resolveMisses(words: string[], approve: boolean, adminId: number) {
+  const clean = words.map(cleanWord).filter(Boolean);
+  const r = approve ? await addCustomWords('zanjir', clean, adminId) : { added: 0, skipped: 0 };
+  for (const w of clean) await db.delete(schema.wordMisses).where(and(eq(schema.wordMisses.game, 'zanjir'), eq(schema.wordMisses.word, w)));
+  return { ...r, removed: clean.length };
 }
 
 /** So'zning birinchi harfi (o', g', sh, ch — bitta harf) */

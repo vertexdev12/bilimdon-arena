@@ -23,7 +23,7 @@ import { QuizVote } from './games/quizVote';
 import { rewardChatGame } from './games/rewards';
 import { SozTop } from './games/soztop';
 import { Zanjir } from './games/zanjir';
-import { isKnownWord, soztopPool, starterWord } from '../modules/wordbank';
+import { isKnownWord, isProperName, recordMiss, soztopPool, starterWord } from '../modules/wordbank';
 import { rewardPlayer } from '../modules/gameResults';
 import { HELP_TEXT, START_TEXT, BOT_COMMANDS } from './texts';
 import { registerAdmin } from './admin';
@@ -116,7 +116,8 @@ export function createBot() {
     transport, pool: soztopPool, roundMs: async () => (await getSetting('timing')).soztopSec * 1000, onFinish: wordGameFinish('soztop'),
   });
   const zanjir = new Zanjir({
-    transport, isKnownWord, starterWord: () => starterWord(),
+    transport, isKnownWord, isProperName, starterWord: () => starterWord(),
+    onUnknownWord: (chatId, word) => void recordMiss(word, chatId).catch((e) => console.error('[zanjir miss]', e)),
     timing: async () => { const t = await getSetting('timing'); return { turnMs: t.zanjirTurnSec * 1000, joinMs: t.zanjirJoinSec * 1000 }; },
     onFinish: wordGameFinish('zanjir'),
   });

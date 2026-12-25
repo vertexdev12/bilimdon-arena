@@ -14,6 +14,10 @@ import { mention } from './soztop';
 export interface ZanjirOptions {
   transport: Transport;
   isKnownWord: (w: string) => Promise<boolean>;
+  /** lug'atda topilmagan so'z (admin keyin ko'rib chiqishi uchun yozib qo'yiladi) */
+  onUnknownWord?: (chatId: number, word: string) => void;
+  /** ism yoki joy nomimi — javobda belgilanadi */
+  isProperName?: (w: string) => boolean;
   starterWord: () => string;
   timing: () => Promise<{ turnMs: number; joinMs: number }>;
   onFinish: (chatId: number, scores: { userId: number; name: string; points: number }[], startedAt: number) => Promise<void>;
@@ -61,7 +65,7 @@ export class Zanjir {
 
   private joinText(g: Game, footer = '') {
     return `🔗 <b>So'z zanjiri</b>\n\nOldingi so'zning oxirgi harfiga so'z ayting. Navbatingizda javob bermasangiz — o'yindan chiqasiz. Oxirgi qolgan g'olib!\n` +
-      `Qoidalar: bitta so'z · takrorlash mumkin emas · lug'atdagi o'zbekcha so'z\n\n` +
+      `Qoidalar: bitta so'z · takrorlash mumkin emas · lug'atdagi o'zbekcha so'z, ism yoki joy nomi (kirillcha ham bo'ladi)\n\n` +
       `<b>Qatnashchilar (${g.players.length}):</b> ${g.players.map((p) => esc(p.first_name)).join(', ')}\n\n` +
       footer;
   }
@@ -155,13 +159,17 @@ export class Zanjir {
     if (g.used.has(word)) return reject(`«${esc(word)}» allaqachon aytilgan.`);
     g.busy = true;
     try {
-      if (!(await this.o.isKnownWord(word))) return reject(`«${esc(word)}» lug'atda topilmadi.`);
+      if (!(await this.o.isKnownWord(word))) {
+        this.o.onUnknownWord?.(chatId, word);
+        return reject(`«${esc(word)}» lug'atda topilmadi (adminga yuborildi).`);
+      }
       if (this.games.get(chatId) !== g || g.alive[g.turn % g.alive.length] !== p) return true; // shu orada vaqt tugagan
       g.used.add(word);
       p.words++;
       g.letter = chainLetter(word);
       g.turn = (idx + 1) % g.alive.length;
-      await this.o.transport.send(chatId, { html: `✅ <b>${esc(word)}</b> → keyingi harf ${L(g.letter)}` }).catch(() => {});
+      const tag = this.o.isProperName?.(word) ? ' <i>(ism/joy nomi)</i>' : '';
+      await this.o.transport.send(chatId, { html: `✅ <b>${esc(word)}</b>${tag} → keyingi harf ${L(g.letter)}` }).catch(() => {});
       await this.nextTurn(chatId, g);
       return true;
     } finally {

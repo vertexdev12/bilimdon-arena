@@ -174,9 +174,12 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
         s.owned.splice(k, 1); s.hints.push(pos); save(s);
         return daily(s.guesses, s);
       }
+      case '/api/admin/words/misses':
+        if (opts.method && opts.method !== 'GET') throw new Error("Demo rejimda o'zgarishlar saqlanmaydi");
+        return { misses: [{ word: 'qo\'g\'irchoqboz', count: 4 }, { word: 'telefonchi', count: 2 }] };
       case '/api/admin/words':
         if (opts.method && opts.method !== 'GET') throw new Error("Demo rejimda o'zgarishlar saqlanmaydi");
-        return path.includes('zanjir') ? { game: 'zanjir', builtIn: 30334, words: [] } : { game: 'soztop', builtIn: 1006, words: [{ id: 2, word: 'kosmik kema' }, { id: 1, word: 'samovar' }] };
+        return path.includes('zanjir') ? { game: 'zanjir', builtIn: 106877, words: [] } : { game: 'soztop', builtIn: 1006, words: [{ id: 2, word: 'kosmik kema' }, { id: 1, word: 'samovar' }] };
       case '/api/admin/groups': {
         const d = (n: number) => new Date(Date.now() + n * 86400_000).toISOString();
         return { settings: { enabled: true, monthlyStars: 100, dailyCoins: 100, trialDays: 3 }, groups: [

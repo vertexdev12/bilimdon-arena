@@ -399,6 +399,17 @@ function WordsTab({ say, fail }: Notify) {
     } catch (e) { fail(e); }
   };
   const del = (id: number) => api(`/api/admin/words/${id}`, { method: 'DELETE' }).then(() => { say("O'chirildi"); void load(); }).catch(fail);
+  // So'z zanjiri: o'yinchilar aytgan, lug'atda topilmagan so'zlar
+  const [misses, setMisses] = useState<{ word: string; count: number }[] | null>(null);
+  const loadMisses = useCallback(() => api<{ misses: { word: string; count: number }[] }>('/api/admin/words/misses').then((r) => setMisses(r.misses)).catch(fail), [fail]);
+  useEffect(() => { if (game === 'zanjir') void loadMisses(); }, [game, loadMisses]);
+  const resolve = async (words: string[], approve: boolean) => {
+    try {
+      const r = await api<{ added: number }>('/api/admin/words/misses', { method: 'POST', body: { words, approve } });
+      say(approve ? `${r.added} ta so'z lug'atga qo'shildi` : "Ro'yxatdan olib tashlandi");
+      void loadMisses(); if (approve) void load();
+    } catch (e) { fail(e); }
+  };
   return (
     <>
       <div className="chips" role="tablist" style={{ marginTop: 12 }}>
@@ -409,11 +420,28 @@ function WordsTab({ say, fail }: Notify) {
       <p className="fine">
         {game === 'soztop'
           ? `Boshlovchi tushuntiradigan so'zlar. Ichki ro'yxatda ${data?.builtIn ?? '…'} ta so'z bor; bu yerda qo'shganlaringiz ham o'yinga tushadi. Ikki so'zli ibora ham bo'ladi (masalan: kosmik kema).`
-          : `O'yinchi aytgan so'z lug'atda bo'lishi kerak. Lug'atda ${data?.builtIn ?? '…'} ta so'z bor; u yerda yo'q to'g'ri so'zlarni shu yerga qo'shing.`}
+          : `O'yinchi aytgan so'z lug'atda bo'lishi kerak. Lug'atda ${data?.builtIn?.toLocaleString('uz') ?? '…'} ta so'z, ism va joy nomi bor; u yerda yo'q to'g'ri so'zlarni shu yerga qo'shing.`}
       </p>
       <label className="field">Har qatorga bitta so'z (yoki vergul bilan)
         <textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder={game === 'soztop' ? 'samovar\nkosmik kema' : "qo'g'irchoqboz"} /></label>
       <button className="btn primary" disabled={!text.trim()} onClick={add}>Qo'shish</button>
+      {game === 'zanjir' && (
+        <>
+          <h3>Lug'atda topilmagan so'zlar {misses && <small className="muted">{misses.length}</small>}</h3>
+          <p className="fine">O'yinchilar aytgan, lug'atda yo'q so'zlar (ko'p aytilgani boshida). To'g'ri o'zbekcha so'z bo'lsa ✅ bosing — darhol o'yinda qabul qilinadi. Xato yozilganini 🗑 bilan olib tashlang.</p>
+          {misses?.length ? (
+            <ul className="list">
+              {misses.map((m) => (
+                <li key={m.word} className="row">
+                  <span className="grow">{m.word} <small className="muted">×{m.count}</small></span>
+                  <button className="btn small primary" aria-label={`${m.word} — lug'atga qo'shish`} onClick={() => resolve([m.word], true)}>✅</button>
+                  <button className="btn small ghost" aria-label={`${m.word} — olib tashlash`} onClick={() => resolve([m.word], false)}>🗑</button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="empty">{misses ? "Hozircha yo'q." : 'Yuklanmoqda…'}</p>}
+        </>
+      )}
       <h3>Qo'shilgan so'zlar {data && <small className="muted">{data.words.length}</small>}</h3>
       {data?.words.length ? (
         <ul className="list">

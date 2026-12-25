@@ -1,7 +1,7 @@
 /** Admin panel API: statistika, foydalanuvchilar nazorati, Premium, tangalar, narxlar, sozlamalar. ADMIN_IDS orqali. */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { WORD_GAMES, addCustomWords, builtInCount, deleteCustomWord, listCustomWords } from '../modules/wordbank';
+import { WORD_GAMES, addCustomWords, builtInCount, deleteCustomWord, listCustomWords, listMisses, resolveMisses } from '../modules/wordbank';
 import { and, asc, count, desc, eq, gt, ilike, or, sql } from 'drizzle-orm';
 import { isAdmin } from '../config/env';
 import { db, schema } from '../db/client';
@@ -197,6 +197,16 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const admin = await requireAdmin(req);
     const b = z.object({ game: z.enum(WORD_GAMES), words: z.array(z.string().max(60)).min(1).max(2000) }).parse(req.body);
     return addCustomWords(b.game, b.words, admin.user.id);
+  });
+  // Lug'atda topilmagan so'zlar (So'z zanjiri): ko'p aytilganlari boshida
+  app.get('/api/admin/words/misses', async (req) => {
+    await requireAdmin(req);
+    return { misses: await listMisses() };
+  });
+  app.post('/api/admin/words/misses', async (req) => {
+    const admin = await requireAdmin(req);
+    const b = z.object({ words: z.array(z.string().max(60)).min(1).max(500), approve: z.boolean() }).parse(req.body);
+    return resolveMisses(b.words, b.approve, admin.user.id);
   });
   app.delete('/api/admin/words/:id', async (req) => {
     await requireAdmin(req);
