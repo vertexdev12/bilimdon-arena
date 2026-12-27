@@ -3,7 +3,7 @@ import { sequentialize } from '@grammyjs/runner';
 import { autoRetry } from '@grammyjs/auto-retry';
 import { eq } from 'drizzle-orm';
 import { encodeStartParam, getGame, miniAppLink, parseStartParam, SUPPORT_URL, SUPPORT_USERNAME } from '@bilimdon/shared';
-import { activateCoinsPlan, bindLicense, createLicenseInvoiceLink, fmtDate, fmtDateTime, groupAccess, LicenseError, migrateGroup, myLicenses, setAutoRenew, setGroupFree, type LicenseView } from '../modules/groupAccess';
+import { activateCoinsPlan, bindLicense, createLicenseInvoiceLink, fmtDate, fmtDateTime, groupAccess, isGroupBlocked, LicenseError, migrateGroup, myLicenses, setAutoRenew, setGroupBlockedHandler, setGroupFree, type LicenseView } from '../modules/groupAccess';
 import { notifyPlayerJoined, sessionWebApp } from '../modules/invites';
 import { env, isAdmin } from '../config/env';
 import { db, schema } from '../db/client';
@@ -94,6 +94,7 @@ export function createBot() {
   bot.use(sequentialize((ctx: Context) => ctx.chat?.id.toString() ?? ctx.from?.id.toString()));
 
   setChatNotifier(async (chatId, text, replyTo) => {
+    if (await isGroupBlocked(chatId)) return;
     await bot.api.sendMessage(chatId, text, { parse_mode: 'HTML', ...(replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}) });
   });
 
@@ -154,6 +155,25 @@ export function createBot() {
     const answerMs = (t.answerSec[game.slug] ?? spec.roundMs / 1000) * 1000;
     await engine.start(chatId, { ...spec, roundMs: answerMs, pauseMs: t.pauseSec * 1000, rounds: spec.rounds.map(({ ms: _ms, ...r }) => r) });
   };
+
+  /** Guruhdagi ketayotgan o'yin, ovoz berish va kutilayotgan duelni to'xtatadi. true — nimadir to'xtadi */
+  const stopAll = async (chatId: number) => {
+    const stopped = engine.stop(chatId) || quizVote.cancel(chatId) || (await sozTop.stop(chatId)) || (await zanjir.stop(chatId));
+    const duels = chatId < 0 ? await cancelWaitingForChat(chatId) : 0;
+    return !!stopped || duels > 0;
+  };
+  setGroupBlockedHandler(stopAll);
+
+  // Admin bloklagan guruh: bot hech narsaga javob bermaydi. Faqat guruh holati (chiqarildi, supergroup'ga aylandi) kuzatiladi.
+  bot.use(async (ctx, next) => {
+    if (!isGroup(ctx) || !ctx.chat || !(await isGroupBlocked(ctx.chat.id))) return next();
+    if (ctx.message?.migrate_to_chat_id || ctx.message?.migrate_from_chat_id) return next();
+    if (ctx.myChatMember) {
+      const st = ctx.myChatMember.new_chat_member.status;
+      await db.update(schema.groups).set({ isActive: st !== 'left' && st !== 'kicked' }).where(eq(schema.groups.id, ctx.chat.id));
+    }
+    if (ctx.callbackQuery) await ctx.answerCallbackQuery({ text: "🚫 Bot bu guruhda ishlamaydi" }).catch(() => {});
+  });
 
   bot.use(async (ctx, next) => {
     if (ctx.from && !ctx.from.is_bot) {
@@ -237,6 +257,7 @@ export function createBot() {
   const licenseMenu = async (ctx: Context, groupId?: number, edit = false) => {
     if (!ctx.from) return;
     const a = await groupAccess(groupId ?? 0);
+    if (a.kind === 'blocked') return void ctx.reply(`🚫 Bu guruhda bot administrator tomonidan bloklangan. Savol bo'lsa: @${SUPPORT_USERNAME}`);
     const [lics, me] = await Promise.all([myLicenses(ctx.from.id), getUser(ctx.from.id)]);
     const g = groupId ? await db.query.groups.findFirst({ where: eq(schema.groups.id, groupId) }) : null;
     const lines = [
@@ -378,9 +399,7 @@ export function createBot() {
       const m = await ctx.getChatMember(ctx.from.id);
       if (!['creator', 'administrator'].includes(m.status) && !isAdmin(ctx.from.id)) return void ctx.reply('Faqat guruh adminlari to\'xtata oladi.');
     }
-    const stopped = engine.stop(ctx.chat.id) || quizVote.cancel(ctx.chat.id) || (await sozTop.stop(ctx.chat.id)) || (await zanjir.stop(ctx.chat.id));
-    const duels = isGroup(ctx) ? await cancelWaitingForChat(ctx.chat.id) : 0;
-    await ctx.reply(stopped || duels ? "⏹ O'yin to'xtatildi." : "Faol o'yin yo'q.");
+    await ctx.reply((await stopAll(ctx.chat.id)) ? "⏹ O'yin to'xtatildi." : "Faol o'yin yo'q.");
   });
 
   bot.callbackQuery(/^q:/, async (ctx) => {

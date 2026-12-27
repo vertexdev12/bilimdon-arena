@@ -104,6 +104,8 @@ export async function top(opts: { scope: Scope; period?: string; gameSlug?: stri
     eq(schema.leaderboards.period, period),
     eq(schema.leaderboards.gameSlug, opts.gameSlug ?? ''),
     eq(schema.leaderboards.groupId, opts.groupId ?? 0),
+    // bloklangan guruhlar ligada ko'rinmaydi
+    opts.scope === 'group_league' ? sql`not exists (select 1 from ${schema.groups} where ${schema.groups.id} = ${schema.leaderboards.subjectId} and ${schema.groups.isBlocked})` : undefined,
   )).orderBy(desc(schema.leaderboards.score)).limit(Math.min(opts.limit ?? 50, 100));
 
   const ids = rows.map((r) => r.subjectId);

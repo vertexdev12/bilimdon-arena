@@ -50,6 +50,8 @@ export const groups = pgTable('groups', {
   paidUntil: timestamp('paid_until', { withTimezone: true }),
   /** Admin bergan bepul kirish (hamkor guruhlar) */
   isFree: boolean('is_free').notNull().default(false),
+  /** Admin bloklagan: bot bu guruhda umuman ishlamaydi (qayta qo'shilsa ham) */
+  isBlocked: boolean('is_blocked').notNull().default(false),
   /** botni guruhga qo'shgan foydalanuvchi */
   addedBy: tgId('added_by'),
   createdAt: createdAt(),

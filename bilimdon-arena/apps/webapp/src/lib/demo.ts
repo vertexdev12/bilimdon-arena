@@ -188,6 +188,7 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
           { id: -1005, title: 'Navoiy kitobxonlari', username: null, isFree: false, paidUntil: null, access: 'paid', until: d(0.4), plan: 'coins', owner: { id: 6, name: 'Malika', username: null } },
           { id: -1003, title: 'Samarqand bilimdonlari', username: 'sam_bilim', isFree: false, paidUntil: null, access: 'trial', until: d(2) },
           { id: -1004, title: 'IT Park rezidentlari', username: null, isFree: false, paidUntil: d(-3), access: 'expired', until: d(-3) },
+          { id: -1006, title: 'Kazino bonuslari', username: 'kazino_demo', isFree: false, isBlocked: true, addedBy: { id: 777, name: 'Anonim', username: null }, paidUntil: null, access: 'blocked', until: null },
         ] };
       }
       case '/api/tournaments':

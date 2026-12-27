@@ -50,6 +50,13 @@
       "when": 1798200000000,
       "tag": "0006_word_misses",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798300000000,
+      "tag": "0007_group_block",
+      "breakpoints": true
     }
   ]
 }

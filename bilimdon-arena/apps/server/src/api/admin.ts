@@ -2,12 +2,12 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { WORD_GAMES, addCustomWords, builtInCount, deleteCustomWord, listCustomWords, listMisses, resolveMisses } from '../modules/wordbank';
-import { and, asc, count, desc, eq, gt, ilike, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, ilike, inArray, or, sql } from 'drizzle-orm';
 import { isAdmin } from '../config/env';
 import { db, schema } from '../db/client';
 import { requireAuth } from './auth';
 import { activeChannels, addChannel, removeChannel, setChannelActive } from '../modules/subscription';
-import { extendGroup, groupAccess, invalidateGroupAccess, setGroupFree } from '../modules/groupAccess';
+import { extendGroup, groupAccess, invalidateGroupAccess, setGroupBlocked, setGroupFree } from '../modules/groupAccess';
 import { parseChannelRef } from '../bot/admin';
 import { addChannelTask, deleteChannelTask, listChannelTasks, updateChannelTask } from '../modules/quests';
 import { getSetting, setSetting, TIMED_GAMES } from '../modules/settings';
@@ -270,18 +270,25 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   // ───────── Guruhlar: obuna holati, bepul kirish, muddat qo'shish ─────────
   app.get('/api/admin/groups', async (req) => {
     await requireAdmin(req);
-    const q = z.object({ q: z.string().max(64).optional(), filter: z.enum(['all', 'paid', 'free', 'expired']).default('all') }).parse(req.query);
-    const conds = [eq(schema.groups.isActive, true)];
-    if (q.q) conds.push(ilike(schema.groups.title, `%${q.q}%`));
+    const q = z.object({ q: z.string().max(64).optional(), filter: z.enum(['all', 'paid', 'free', 'expired', 'blocked']).default('all') }).parse(req.query);
+    // bloklanganlar ro'yxatida bot chiqarib yuborilgan guruhlar ham ko'rinadi (blokdan chiqarish mumkin bo'lsin)
+    const conds = [q.filter === 'blocked' ? eq(schema.groups.isBlocked, true) : eq(schema.groups.isActive, true)];
+    if (q.q) {
+      const s = q.q.trim().replace(/^@/, '');
+      conds.push(or(ilike(schema.groups.title, `%${s}%`), ilike(schema.groups.username, `%${s}%`), sql`${schema.groups.id}::text = ${s}`)!);
+    }
     if (q.filter === 'free') conds.push(eq(schema.groups.isFree, true));
     const rows = await db.select().from(schema.groups).where(and(...conds)).orderBy(desc(schema.groups.createdAt)).limit(q.filter === 'all' ? 100 : 500);
     const owners = new Map((await db.select({ id: schema.users.id, name: schema.users.firstName, username: schema.users.username }).from(schema.users)
       .innerJoin(schema.groupLicenses, eq(schema.groupLicenses.ownerId, schema.users.id))).map((u) => [u.id, u]));
+    const adderIds = [...new Set(rows.flatMap((g) => (g.addedBy ? [g.addedBy] : [])))];
+    const adders = new Map((adderIds.length ? await db.select({ id: schema.users.id, name: schema.users.firstName, username: schema.users.username })
+      .from(schema.users).where(inArray(schema.users.id, adderIds)) : []).map((u) => [u.id, u]));
     const out = await Promise.all(rows.map(async (g) => {
       const a = await groupAccess(g.id);
       const o = a.ownerId ? owners.get(a.ownerId) : null;
       return {
-        id: g.id, title: g.title, username: g.username, isFree: g.isFree, paidUntil: g.paidUntil, createdAt: g.createdAt, access: a.kind, until: a.until,
+        id: g.id, title: g.title, username: g.username, isFree: g.isFree, isBlocked: g.isBlocked, addedBy: (g.addedBy && adders.get(g.addedBy)) || null, paidUntil: g.paidUntil, createdAt: g.createdAt, access: a.kind, until: a.until,
         plan: a.plan ?? null, owner: o ? { id: o.id, name: o.name, username: o.username } : null,
       };
     }));
@@ -291,7 +298,8 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   app.post('/api/admin/groups/:id', async (req) => {
     await requireAdmin(req);
     const id = idParam(req);
-    const b = z.object({ isFree: z.boolean().optional(), addDays: z.number().int().min(-365).max(365).optional() }).parse(req.body);
+    const b = z.object({ isFree: z.boolean().optional(), isBlocked: z.boolean().optional(), addDays: z.number().int().min(-365).max(365).optional() }).parse(req.body);
+    if (b.isBlocked !== undefined && !(await setGroupBlocked(id, b.isBlocked))) throw bad('Guruh topilmadi', 404);
     if (b.isFree !== undefined) await setGroupFree(id, b.isFree);
     if (b.addDays) await extendGroup(id, b.addDays);
     invalidateGroupAccess(id);

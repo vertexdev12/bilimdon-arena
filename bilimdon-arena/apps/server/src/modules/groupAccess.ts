@@ -16,8 +16,8 @@ type License = typeof schema.groupLicenses.$inferSelect;
 
 export interface GroupAccess {
   ok: boolean;
-  /** off — talab qilinmaydi; free — admin bergan; paid — litsenziya/obuna faol; trial — sinov; expired — to'lov kerak */
-  kind: 'off' | 'free' | 'paid' | 'trial' | 'expired';
+  /** off — talab qilinmaydi; free — admin bergan; paid — litsenziya/obuna faol; trial — sinov; expired — to'lov kerak; blocked — admin bloklagan */
+  kind: 'off' | 'free' | 'paid' | 'trial' | 'expired' | 'blocked';
   until: Date | null;
   /** oylik Stars narxi */
   price: number;
@@ -33,6 +33,41 @@ const fail = (m: string): never => { throw new LicenseError(m); };
 const cache = new Map<number, { v: GroupAccess; at: number }>();
 const TTL = 60_000;
 export const invalidateGroupAccess = (chatId: number) => { cache.delete(chatId); };
+
+// ───────── Bloklangan guruhlar ─────────
+const blockedCache = new Map<number, { v: boolean; at: number }>();
+
+/** Guruhni admin bloklaganmi. Har xabarda chaqiriladi — natija 60 soniya xotirada turadi. */
+export async function isGroupBlocked(chatId: number): Promise<boolean> {
+  const c = blockedCache.get(chatId);
+  if (c && Date.now() - c.at < TTL) return c.v;
+  try {
+    const g = await db.query.groups.findFirst({ where: eq(schema.groups.id, chatId), columns: { isBlocked: true } });
+    const v = !!g?.isBlocked;
+    if (blockedCache.size > 20_000) blockedCache.clear();
+    blockedCache.set(chatId, { v, at: Date.now() });
+    return v;
+  } catch (e) {
+    console.error('[group block]', chatId, e);
+    return c?.v ?? false; // baza vaqtincha javob bermasa — oxirgi ma'lum holat
+  }
+}
+
+/** Bloklanganda guruhdagi ketayotgan o'yinni to'xtatish — bot ishga tushganda ulanadi (sikl importlarsiz). */
+let onGroupBlocked: (chatId: number) => Promise<unknown> = async () => {};
+export const setGroupBlockedHandler = (fn: typeof onGroupBlocked) => { onGroupBlocked = fn; };
+
+/** Admin: guruhni bloklash / blokdan chiqarish. null — guruh topilmadi. */
+export async function setGroupBlocked(chatId: number, isBlocked: boolean) {
+  const [g] = await db.update(schema.groups).set({ isBlocked }).where(eq(schema.groups.id, chatId)).returning();
+  if (!g) return null;
+  blockedCache.set(chatId, { v: isBlocked, at: Date.now() });
+  invalidateGroupAccess(chatId);
+  if (isBlocked) await onGroupBlocked(chatId).catch((e) => console.error('[group block]', chatId, e));
+  return g;
+}
+
+const BLOCKED_TEXT = "Bu guruhda bot administrator tomonidan bloklangan";
 
 /** Toshkent vaqti bilan keyingi 00:00 */
 export function nextMidnight(now = new Date()): Date {
@@ -52,6 +87,7 @@ export function licenseState(l: Pick<License, 'plan' | 'paidUntil' | 'paidDay'>,
 export async function groupAccess(chatId: number): Promise<GroupAccess> {
   const cfg = await getSetting('groupAccess');
   const base = { price: cfg.monthlyStars, dailyCoins: cfg.dailyCoins };
+  if (await isGroupBlocked(chatId)) return { ok: false, kind: 'blocked', until: null, ...base };
   if (!cfg.enabled) return { ok: true, kind: 'off', until: null, ...base };
   const now = new Date();
   const c = cache.get(chatId);
@@ -98,13 +134,15 @@ export async function migrateGroup(fromId: number, toId: number, title?: string)
     const paidUntil = [old.paidUntil, cur?.paidUntil].filter(Boolean).sort((a, b) => b!.getTime() - a!.getTime())[0] ?? null;
     const row = {
       title: title ?? cur?.title ?? old.title, username: cur?.username ?? old.username, isActive: true,
-      isFree: old.isFree || !!cur?.isFree, paidUntil, addedBy: cur?.addedBy ?? old.addedBy, createdAt, settings: old.settings,
+      isFree: old.isFree || !!cur?.isFree, isBlocked: old.isBlocked || !!cur?.isBlocked, paidUntil, addedBy: cur?.addedBy ?? old.addedBy, createdAt, settings: old.settings,
     };
     await tx.insert(schema.groups).values({ id: toId, ...row }).onConflictDoUpdate({ target: schema.groups.id, set: row });
     await tx.update(schema.groups).set({ isActive: false }).where(eq(schema.groups.id, fromId));
     const newHasLicense = await tx.query.groupLicenses.findFirst({ where: eq(schema.groupLicenses.groupId, toId) });
     if (!newHasLicense) await tx.update(schema.groupLicenses).set({ groupId: toId }).where(eq(schema.groupLicenses.groupId, fromId));
   });
+  blockedCache.delete(fromId);
+  blockedCache.delete(toId);
   invalidateGroupAccess(fromId);
   invalidateGroupAccess(toId);
 }
@@ -158,11 +196,13 @@ async function licenseFor(ownerId: number, opts: { licenseId?: number; groupId?:
   if (opts.licenseId) {
     const l = await getLicense(opts.licenseId);
     if (!l || l.ownerId !== ownerId) return fail('Litsenziya topilmadi');
+    if (l.groupId && (await isGroupBlocked(l.groupId))) fail(BLOCKED_TEXT);
     return l;
   }
   if (opts.groupId) {
     const g = await db.query.groups.findFirst({ where: eq(schema.groups.id, opts.groupId) });
     if (!g) fail("Guruh topilmadi — avval botni guruhga qo'shing");
+    if (g!.isBlocked) fail(BLOCKED_TEXT);
     const cur = await db.query.groupLicenses.findFirst({ where: eq(schema.groupLicenses.groupId, opts.groupId) });
     if (cur) {
       if (cur.ownerId === ownerId) return cur;
@@ -206,6 +246,7 @@ export async function createLicenseInvoiceLink(api: Api, ownerId: number, opts: 
 export async function validateLicensePurchase(ownerId: number, licenseId: number, amount: number): Promise<string | null> {
   const l = await getLicense(licenseId);
   if (!l || l.ownerId !== ownerId) return 'Litsenziya topilmadi';
+  if (l.groupId && (await isGroupBlocked(l.groupId))) return BLOCKED_TEXT;
   const { monthlyStars } = await getSetting('groupAccess');
   return monthlyStars === amount ? null : "Narx o'zgargan, qaytadan urinib ko'ring";
 }
@@ -292,7 +333,8 @@ export async function chargeDailyLicenses(api?: Api, now = new Date()) {
   // kecha (yoki server o'chiq bo'lgan so'nggi kunlarda) to'langan, bugun hali yechilmaganlar
   const due = await db.select({ l: schema.groupLicenses, title: schema.groups.title }).from(schema.groupLicenses)
     .leftJoin(schema.groups, eq(schema.groups.id, schema.groupLicenses.groupId))
-    .where(and(eq(schema.groupLicenses.plan, 'coins'), sql`${schema.groupLicenses.paidDay} >= ${oldest} and ${schema.groupLicenses.paidDay} < ${today}`));
+    .where(and(eq(schema.groupLicenses.plan, 'coins'), sql`${schema.groups.isBlocked} is not true`, // bloklangan guruh uchun tanga yechilmaydi
+      sql`${schema.groupLicenses.paidDay} >= ${oldest} and ${schema.groupLicenses.paidDay} < ${today}`));
   let charged = 0, stopped = 0, errors = 0;
   const notifyOnce = async (l: License, fn: () => Promise<unknown>) => {
     const k = `${l.id}:${today}`;

@@ -13,7 +13,7 @@ interface Timing { answerSec: Record<string, number>; pauseSec: number; voteSec:
 interface Sub { enabled: boolean; checkInGroups: boolean; exemptTelegramPremium: boolean; exemptAppPremium: boolean }
 interface GroupAccessCfg { enabled: boolean; monthlyStars: number; dailyCoins: number; trialDays: number }
 interface Channel { id: number; title: string; username: string | null; chatId: number }
-interface AdminGroup { id: number; title: string; username: string | null; isFree: boolean; paidUntil: string | null; access: 'off' | 'free' | 'paid' | 'trial' | 'expired'; until: string | null; plan?: 'stars' | 'coins' | 'legacy' | null; owner?: { id: number; name: string; username: string | null } | null }
+interface AdminGroup { id: number; title: string; username: string | null; isFree: boolean; isBlocked: boolean; addedBy?: { id: number; name: string; username: string | null } | null; paidUntil: string | null; access: 'off' | 'free' | 'paid' | 'trial' | 'expired' | 'blocked'; until: string | null; plan?: 'stars' | 'coins' | 'legacy' | null; owner?: { id: number; name: string; username: string | null } | null }
 interface ChannelTask { id: number; title: string; url: string; rewardCoins: number; isActive: boolean; claims: number }
 
 const CATEGORY: Record<string, string> = { frame: 'Ramka', badge: 'Nishon', skin: "O'yin dizayni", boost: 'Kuchaytirgich', coins: 'Tanga paketi', premium: 'Premium' };
@@ -455,22 +455,26 @@ function WordsTab({ say, fail }: Notify) {
 /** Guruhlar: obuna holati, bepul (hamkor) qilish, muddat qo'shish */
 function GroupsTab({ say, fail }: Notify) {
   const [q, setQ] = useState('');
-  const [filter, setFilter] = useState<'all' | 'paid' | 'free' | 'expired'>('all');
+  const [filter, setFilter] = useState<'all' | 'paid' | 'free' | 'expired' | 'blocked'>('all');
   const [data, setData] = useState<{ groups: AdminGroup[]; settings: GroupAccessCfg } | null>(null);
   const load = useCallback(() => {
     api<{ groups: AdminGroup[]; settings: GroupAccessCfg }>(`/api/admin/groups?filter=${filter}${q ? `&q=${encodeURIComponent(q)}` : ''}`).then(setData).catch(fail);
   }, [q, filter, fail]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
-  const act = (g: AdminGroup, body: { isFree?: boolean; addDays?: number }, msg: string) =>
+  const act = (g: AdminGroup, body: { isFree?: boolean; isBlocked?: boolean; addDays?: number }, msg: string) =>
     api(`/api/admin/groups/${g.id}`, { method: 'POST', body }).then(() => { say(msg); load(); }).catch(fail);
-  const LABEL: Record<AdminGroup['access'], string> = { off: 'Bepul (obuna o\'chiq)', free: '🤝 Hamkor — bepul', paid: '✅ To\'langan', trial: '🎁 Sinov', expired: '🔒 Tugagan' };
+  const LABEL: Record<AdminGroup['access'], string> = { off: 'Bepul (obuna o\'chiq)', free: '🤝 Hamkor — bepul', paid: '✅ To\'langan', trial: '🎁 Sinov', expired: '🔒 Tugagan', blocked: '🚫 Bloklangan — bot ishlamaydi' };
+  const block = (g: AdminGroup) => {
+    if (g.isBlocked) return act(g, { isBlocked: false }, 'Guruh blokdan chiqarildi');
+    if (window.confirm(`«${g.title}» bloklansinmi? Bot bu guruhda umuman ishlamaydi.`)) act(g, { isBlocked: true }, 'Guruh bloklandi');
+  };
   const date = (d: string | null) => (d ? new Date(d).toLocaleDateString('uz') : '');
   return (
     <>
       {data && !data.settings.enabled && <p className="fine">Guruh obunasi hozir o'chiq — barcha guruhlar bepul. Yoqish: Sozlamalar → Guruh obunasi.</p>}
-      <input className="search" placeholder="Guruh nomi bo'yicha qidirish" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input className="search" placeholder="Guruh nomi, @username yoki ID" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="chips" style={{ marginTop: 10 }}>
-        {([['all', 'Barchasi'], ['paid', "To'langan"], ['free', 'Bepul'], ['expired', 'Tugagan']] as const).map(([id, l]) => (
+        {([['all', 'Barchasi'], ['paid', "To'langan"], ['free', 'Bepul'], ['expired', 'Tugagan'], ['blocked', 'Bloklangan']] as const).map(([id, l]) => (
           <button key={id} className={filter === id ? 'chip on' : 'chip'} onClick={() => setFilter(id)}>{l}</button>
         ))}
       </div>
@@ -478,11 +482,16 @@ function GroupsTab({ say, fail }: Notify) {
         <ul className="list">
           {data.groups.map((g) => (
             <li key={g.id} className="row" style={{ flexWrap: 'wrap' }}>
-              <span className="grow">{g.title}{g.username && <small className="muted"> @{g.username}</small>}
+              <span className="grow" style={{ flexBasis: '100%' }}>{g.title}{g.username && <small> <a href={`https://t.me/${g.username}`} target="_blank" rel="noreferrer">@{g.username}</a></small>}
                 <div className="muted">{LABEL[g.access]}{g.plan === 'coins' ? ' (kunlik tanga)' : g.plan === 'stars' ? ' (oylik Stars)' : ''}{g.until && g.access !== 'free' ? ` · ${date(g.until)} gacha` : ''}</div>
-                {g.owner && <div className="fine">Egasi: {g.owner.name}{g.owner.username ? ` @${g.owner.username}` : ''}</div>}</span>
-              <button className="btn small ghost" onClick={() => act(g, { isFree: !g.isFree }, g.isFree ? 'Bepul kirish olib qo\'yildi' : 'Guruh bepul qilindi')}>{g.isFree ? 'Bepulni olish' : 'Bepul qilish'}</button>
-              <button className="btn small" onClick={() => act(g, { addDays: 30 }, '+30 kun qo\'shildi')}>+30 kun</button>
+                {g.owner && <div className="fine">Egasi: {g.owner.name}{g.owner.username ? ` @${g.owner.username}` : ''}</div>}
+                {g.addedBy && <div className="fine">Botni qo'shgan: {g.addedBy.name}{g.addedBy.username ? ` @${g.addedBy.username}` : ''} (ID {g.addedBy.id})</div>}
+                <div className="fine">Guruh ID: {g.id}</div></span>
+              {!g.isBlocked && <>
+                <button className="btn small ghost" onClick={() => act(g, { isFree: !g.isFree }, g.isFree ? 'Bepul kirish olib qo\'yildi' : 'Guruh bepul qilindi')}>{g.isFree ? 'Bepulni olish' : 'Bepul qilish'}</button>
+                <button className="btn small" onClick={() => act(g, { addDays: 30 }, '+30 kun qo\'shildi')}>+30 kun</button>
+              </>}
+              <button className="btn small ghost" onClick={() => block(g)}>{g.isBlocked ? '✅ Blokdan chiqarish' : '🚫 Bloklash'}</button>
             </li>
           ))}
         </ul>
